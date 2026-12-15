@@ -590,6 +590,9 @@ DEFAULT_CONFIG = {
     "refining_use_npc_standing": False, # NPC 空间站声望修正（仅 50% 设施）
     "refining_npc_standing": 0.0,       # 空间站所属 NPC 军团声望（0-10）
 
+    # 合同分析
+    "contract_scan_batch": 80,          # 每次点击扫描多少条候选合同的物品
+
     # SDE
     "sde_url": SDE_ZIP_URL,
     "sde_auto_update_hours": 24,

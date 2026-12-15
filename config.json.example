@@ -33,6 +33,8 @@
   "refining_use_npc_standing": false,
   "refining_npc_standing": 0.0,
 
+  "contract_scan_batch": 80,
+
   "concurrency": 4,
   "compatibility_date": "2026-08-18",
   "user_agent": "eve-industry-local/0.1 (+https://developers.eveonline.com/)"

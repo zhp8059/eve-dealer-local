@@ -434,6 +434,61 @@ CREATE TABLE IF NOT EXISTS wallet_balances (
     updated_at INTEGER
 );
 
+-- ---------------- 公开合同（蓝图拷贝合同分析） ----------------
+-- 公开合同列表每个星域有数万条，本地只缓存标题疑似蓝图/BPC 的候选合同，
+-- 再按需分批拉取这些合同的物品列表。listed 表示最近一次全量列表刷新中仍存在。
+CREATE TABLE IF NOT EXISTS public_contracts (
+    contract_id            INTEGER PRIMARY KEY,
+    region_id              INTEGER,
+    type                   TEXT,
+    title                  TEXT,
+    price                  REAL,
+    reward                 REAL,
+    collateral             REAL,
+    volume                 REAL,
+    issuer_id              INTEGER,
+    issuer_corporation_id  INTEGER,
+    date_issued            TEXT,
+    date_expired           TEXT,
+    days_to_complete       INTEGER,
+    start_location_id      INTEGER,
+    end_location_id        INTEGER,
+    for_corporation        INTEGER DEFAULT 0,
+    listed                 INTEGER DEFAULT 1,
+    listed_at              INTEGER,
+    items_scanned_at       INTEGER,
+    scan_error             TEXT,
+    fetched_at             INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_public_contracts_region
+    ON public_contracts(region_id, listed, items_scanned_at);
+CREATE INDEX IF NOT EXISTS idx_public_contracts_expired
+    ON public_contracts(date_expired);
+
+-- 合同物品。record_id 是 ESI 提供的合同内物品记录号。
+CREATE TABLE IF NOT EXISTS contract_items (
+    contract_id          INTEGER,
+    record_id            INTEGER,
+    item_id              INTEGER,
+    type_id              INTEGER,
+    quantity             INTEGER DEFAULT 0,
+    is_included          INTEGER DEFAULT 0,
+    is_blueprint_copy    INTEGER DEFAULT 0,
+    material_efficiency  INTEGER,
+    time_efficiency      INTEGER,
+    runs                 INTEGER,
+    fetched_at           INTEGER,
+    PRIMARY KEY (contract_id, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_contract_items_type
+    ON contract_items(type_id);
+
+CREATE TABLE IF NOT EXISTS contract_scan_state (
+    region_id       INTEGER PRIMARY KEY,
+    last_listed_at  INTEGER,
+    last_scan_at    INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     k TEXT PRIMARY KEY,
     v TEXT

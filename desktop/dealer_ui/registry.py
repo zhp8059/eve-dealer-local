@@ -23,4 +23,10 @@ MODULES = [
         "module": "desktop.dealer_ui.refining_appraisal",
         "class": "AppraisalWindow",
     },
+    {
+        "key": "contracts",
+        "label": "合同分析",
+        "module": "desktop.dealer_ui.contracts",
+        "class": "ContractWindow",
+    },
 ]
