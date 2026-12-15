@@ -560,6 +560,9 @@ DEFAULT_CONFIG = {
     "region_id": 10000002,
     "station_id": 60003760,
     "price_source": "jita_sell",    # adjusted / jita_sell / jita_buy / average / custom
+    # 可选：把「材料」和「成品」分开定价。留空则跟随 price_source。
+    "material_price_source": "",
+    "product_price_source": "",
     # 「刷新物价」一次最多抓多少个物品的盘口 / 历史（每个物品 1~2 次请求）
     "market_refresh_max_items": 250,
     "market_refresh_scope": "essentials",   # 默认的刷新范围

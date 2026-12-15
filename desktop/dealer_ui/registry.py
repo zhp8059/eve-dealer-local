@@ -65,4 +65,16 @@ MODULES = [
         "module": "desktop.dealer_ui.macro",
         "class": "MacroWindow",
     },
+    {
+        "key": "custom-prices",
+        "label": "自定义价格",
+        "module": "desktop.dealer_ui.custom_prices",
+        "class": "CustomPricesWindow",
+    },
+    {
+        "key": "secretary",
+        "label": "秘书商小助",
+        "module": "desktop.dealer_ui.secretary",
+        "class": "SecretaryWindow",
+    },
 ]

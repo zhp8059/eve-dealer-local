@@ -485,9 +485,13 @@ class MarketData:
         return {"ok": True, "rows": results[:max(1, int(limit))],
                 "scanned": len(rows), "matched": len(results),
                 "region_id": region_id, "sort": sort,
-                "price_note": ("材料按调整价计算，产品按「%s」；"
-                               "调整价每日更新，适合快速筛选而非精确报价。"
-                               % self.config.get("price_source"))}
+            "price_note": ("材料按「%s」、产品按「%s」；自定义价格优先。"
+                           "未缓存盘口时退回调整价/平均价，"
+                           "调整价每日更新，适合快速筛选而非精确报价。"
+                           % (self.config.get("material_price_source")
+                              or self.config.get("price_source") or "jita_sell",
+                              self.config.get("product_price_source")
+                              or self.config.get("price_source") or "jita_sell"))}
 
     def default_cost_index(self, activity: str) -> float:
         """排行榜用：取所有星系里该活动成本指数的中位数，避免依赖具体星系。"""

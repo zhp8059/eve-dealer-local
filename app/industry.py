@@ -747,10 +747,22 @@ def best_cost_index_system(store, activity: str, min_security: float = 0.45):
 # --------------------------------------------------------------------------
 
 def resolve_price(price_row: dict, market_row: dict, config: dict, type_id: int,
-                  history_price=None) -> tuple:
-    """按配置的「采购价来源」决定单价，返回 (价格, 来源说明)。"""
-    source = (config or {}).get("price_source") or "jita_sell"
-    custom = ((config or {}).get("custom_prices") or {}).get(str(type_id))
+                  history_price=None, role: str = "product") -> tuple:
+    """按配置的「采购价来源」决定单价，返回 (价格, 来源说明)。
+
+    ``role`` 可为 ``material``（材料）或 ``product``（成品）。配置里设置了
+    ``material_price_source`` / ``product_price_source`` 时优先使用对应角色价源；
+    留空则跟随主价源 ``price_source``。
+    """
+    cfg = config or {}
+    base_source = cfg.get("price_source") or "jita_sell"
+    if role == "material":
+        source = cfg.get("material_price_source") or base_source
+    elif role == "product":
+        source = cfg.get("product_price_source") or base_source
+    else:
+        source = base_source
+    custom = (cfg.get("custom_prices") or {}).get(str(type_id))
     if custom:
         return utils.num(custom), "自定义"
     adjusted = utils.num((price_row or {}).get("adjusted_price"))
@@ -855,7 +867,8 @@ def product_breakdown(store, blueprint_type_id: int, activity: str = "manufactur
         price_row = prices.get(type_id) or {}
         market_row = market.get(type_id) or {}
         unit_price, price_source = resolve_price(price_row, market_row, config, type_id,
-                                                history_prices.get(type_id))
+                                                history_prices.get(type_id),
+                                                role="material")
         type_row = store.type_by_id(type_id) or {}
         volume = utils.num(type_row.get("volume"))
         cost = unit_price * qty
@@ -1125,7 +1138,8 @@ def aggregate_materials(store, items, activity: str = "manufacturing", prices: d
         price_row = prices.get(type_id) or {}
         market_row = market.get(type_id) or {}
         unit_price, price_source = resolve_price(price_row, market_row, config, type_id,
-                                                history_prices.get(type_id))
+                                                history_prices.get(type_id),
+                                                role="material")
         quantity = utils.as_int(entry["quantity"])
         blueprint_id, sub_activity, per_run = store.blueprint_for_product(type_id)
         can_build = blueprint_id is not None and sub_activity in ("manufacturing", "reaction")

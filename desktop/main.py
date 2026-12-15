@@ -102,6 +102,18 @@ from desktop import logsetup                            # noqa: E402
 from app.server import App as Core        # noqa: E402
 
 
+PRICE_SOURCE_CHOICES = (
+    ("", "跟随采购价来源"),
+    ("adjusted", "调整价"),
+    ("jita_sell", "吉他卖单"),
+    ("jita_buy", "吉他买单"),
+    ("average", "平均价"),
+    ("custom", "自定义价格"),
+)
+PRICE_SOURCE_LABEL_BY_CODE = dict((code, label) for code, label in PRICE_SOURCE_CHOICES)
+PRICE_SOURCE_CODE_BY_LABEL = dict((label, code) for code, label in PRICE_SOURCE_CHOICES)
+
+
 class IndustrialApp:
     """主窗口：左侧市场分组树 + 右侧物品列表（与游戏一致的浏览方式）。"""
 
@@ -681,6 +693,25 @@ class IndustrialApp:
                      values=("products", "all")).grid(row=0, column=5, sticky="w", padx=(0, 14))
         ttk.Button(mkt_grid, text="保存", command=self.save_market_settings).grid(
             row=0, column=6, sticky="w")
+        source_labels = [label for _code, label in PRICE_SOURCE_CHOICES]
+        ttk.Label(mkt_grid, text="材料价源").grid(
+            row=1, column=0, sticky="w", padx=(0, 4), pady=(8, 0))
+        self.material_price_source_var = tk.StringVar(value="跟随采购价来源")
+        ttk.Combobox(
+            mkt_grid, textvariable=self.material_price_source_var, width=18,
+            state="readonly", values=source_labels).grid(
+            row=1, column=1, sticky="w", padx=(0, 14), pady=(8, 0))
+        ttk.Label(mkt_grid, text="成品价源").grid(
+            row=1, column=2, sticky="w", padx=(0, 4), pady=(8, 0))
+        self.product_price_source_var = tk.StringVar(value="跟随采购价来源")
+        ttk.Combobox(
+            mkt_grid, textvariable=self.product_price_source_var, width=18,
+            state="readonly", values=source_labels).grid(
+            row=1, column=3, sticky="w", padx=(0, 14), pady=(8, 0))
+        ttk.Label(
+            mkt_grid, text="留空=跟随采购价来源；自定义价格始终优先",
+            foreground="#888").grid(row=1, column=4, columnspan=3, sticky="w",
+                                    pady=(8, 0))
         self.market_info = ttk.Label(set_tab, text="", justify="left", foreground="#888")
         self.market_info.grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 12)); row += 1
 
@@ -2670,6 +2701,10 @@ class IndustrialApp:
         try:
             self.price_source_var.set(str(self.config.get("price_source") or "jita_sell"))
             self.market_scope_var.set(str(self.config.get("market_scope") or "products"))
+            self.material_price_source_var.set(PRICE_SOURCE_LABEL_BY_CODE.get(
+                str(self.config.get("material_price_source") or ""), "跟随采购价来源"))
+            self.product_price_source_var.set(PRICE_SOURCE_LABEL_BY_CODE.get(
+                str(self.config.get("product_price_source") or ""), "跟随采购价来源"))
         except Exception:
             pass
         try:
@@ -2691,19 +2726,29 @@ class IndustrialApp:
         self.config["region_key"] = key
         self.config["region_id"] = int(rid)
         self.config["price_source"] = self.price_source_var.get() or "jita_sell"
+        self.config["material_price_source"] = PRICE_SOURCE_CODE_BY_LABEL.get(
+            self.material_price_source_var.get(), "")
+        self.config["product_price_source"] = PRICE_SOURCE_CODE_BY_LABEL.get(
+            self.product_price_source_var.get(), "")
         self.config["market_scope"] = self.market_scope_var.get() or "products"
         try:
             cfgmod.save_config(self.config)
             note = "已保存到 config.json"
         except Exception as exc:
             note = "写盘失败（%s），本次运行内生效" % str(exc)[:40]
-        utils.log("市场与价源已更新：星域 %s(%s) · 价源 %s · 范围 %s",
-                  name, rid, self.config["price_source"], self.config["market_scope"])
+        utils.log("市场与价源已更新：星域 %s(%s) · 价源 %s · 材料 %s · 成品 %s · 范围 %s",
+                  name, rid, self.config["price_source"],
+                  self.config["material_price_source"] or "跟随",
+                  self.config["product_price_source"] or "跟随",
+                  self.config["market_scope"])
         self.load_market_settings()
         self.load_rank_categories()
-        self.market_info.configure(text=("%s　星域：%s　价源：%s　范围：%s"
-                                         % (note, name, self.config["price_source"],
-                                            self.config["market_scope"])))
+        self.market_info.configure(text=(
+            "%s　星域：%s　价源：%s　材料：%s　成品：%s　范围：%s"
+            % (note, name, self.config["price_source"],
+               self.config["material_price_source"] or "跟随",
+               self.config["product_price_source"] or "跟随",
+               self.config["market_scope"])))
         return True
 
     def save_scope_tier(self):

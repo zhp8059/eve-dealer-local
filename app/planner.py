@@ -262,7 +262,8 @@ def multi_level(store, root_type_id: int = None, root_blueprint_type_id: int = N
         type_row = store.type_by_id(type_id) or {}
         price_row = prices.get(type_id) or {}
         market_row = market.get(type_id) or {}
-        unit_price, source = industry.resolve_price(price_row, market_row, config, type_id)
+        unit_price, source = industry.resolve_price(
+            price_row, market_row, config, type_id, role="material")
         on_hand = utils.as_int(inventory.get(type_id))
         shortfall = max(0, quantity - on_hand)
         cost = unit_price * quantity

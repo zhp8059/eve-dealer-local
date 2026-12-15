@@ -12,6 +12,8 @@
 
   "region_key": "the_forge",
   "price_source": "jita_sell",
+  "material_price_source": "",
+  "product_price_source": "",
 
   "scc_surcharge": 0.04,
   "job_tax_rate": 0.0025,
