@@ -1,10 +1,13 @@
-﻿# EVE终极商人助手 · 便携发布说明（v1.12.0）
+# EVE终极商人助手 · 便携发布说明（v1.12.0）
 
 本目录中的 `EVE终极商人助手.exe` 是便携启动器。
 
 **完整可运行包（含 Python 运行时、app、desktop、启动器）** 位于 GitHub Release 的附件：
 
-`EVE终极商人助手_v1.12.0_portable.zip`
+`EVE_Dealer_Local_v1.12.0_portable.zip`
+
+GitHub Release 同时附带单独的启动器：`EVE_Dealer_Local_v1.12.0_launcher.exe`。
+本地构建产物仍叫 `EVE终极商人助手_v1.12.0_portable.zip`；上传 Release 时附件名使用 ASCII。
 
 使用方式：
 

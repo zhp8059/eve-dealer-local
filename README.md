@@ -45,7 +45,8 @@ powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Zip
 不依赖 PyInstaller；输出在 `build\release\`。
 
 源码仓库的 `release/` 目录保留当前启动器 EXE 和发布说明；完整可运行 ZIP
-（含运行时、程序代码和启动器）在 GitHub Release 的附件里。
+（含运行时、程序代码和启动器）在 GitHub Release 的附件里，附件名为
+`EVE_Dealer_Local_v1.12.0_portable.zip`。
 
 ### 方式二：使用完整本地包
 
