@@ -41,4 +41,10 @@ MODULES = [
         "module": "desktop.dealer_ui.planets",
         "class": "PlanetWindow",
     },
+    {
+        "key": "product-analysis",
+        "label": "商品分析",
+        "module": "desktop.dealer_ui.product_analysis",
+        "class": "ProductAnalysisWindow",
+    },
 ]

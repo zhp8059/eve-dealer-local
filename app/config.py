@@ -593,6 +593,18 @@ DEFAULT_CONFIG = {
     # 合同分析
     "contract_scan_batch": 80,          # 每次点击扫描多少条候选合同的物品
 
+    # 商品分析 / 交易税费
+    "market_sales_tax": 0.015,          # 挂单卖出时的销售税（0.015 = 1.5%）
+    "market_broker_fee": 0.01,           # 挂单买卖时的中介费
+    "analysis_source_region_key": "the_forge",  # 价格/倒卖/制造/再生的默认星域
+    "analysis_dest_region_key": "domain",       # 跑商的目标星域
+    "analysis_limit": 300,              # 结果最多显示多少行
+    "analysis_scan_limit": 800,         # 制造模式最多扫描多少候选产品
+    "analysis_me": 10,                  # 制造模式默认 ME
+    "analysis_te": 20,                  # 制造模式默认 TE
+    "analysis_exclude_blueprints": True, # 倒卖/跑商默认排除蓝图和技能
+    "analysis_material_price_mode": "buy", # 再生模式的产物估价口径
+
     # 忠诚点 / LP 商店估值
     "lp_sales_tax": 0.015,              # 出售时的销售税（0.015 = 1.5%）
     "lp_broker_fee": 0.01,              # 买卖时的中介费（0.01 = 1%）

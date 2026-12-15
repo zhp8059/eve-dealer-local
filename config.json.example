@@ -35,6 +35,17 @@
 
   "contract_scan_batch": 80,
 
+  "market_sales_tax": 0.015,
+  "market_broker_fee": 0.01,
+  "analysis_source_region_key": "the_forge",
+  "analysis_dest_region_key": "domain",
+  "analysis_limit": 300,
+  "analysis_scan_limit": 800,
+  "analysis_me": 10,
+  "analysis_te": 20,
+  "analysis_exclude_blueprints": true,
+  "analysis_material_price_mode": "buy",
+
   "lp_sales_tax": 0.015,
   "lp_broker_fee": 0.01,
   "lp_output_price_mode": "buy",

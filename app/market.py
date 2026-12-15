@@ -363,7 +363,8 @@ class MarketData:
     # 利润排行
     # ------------------------------------------------------------------
     def candidates(self, market_group_id=None, category_id=None, group_id=None,
-                   limit: int = 4000, activity: str = "manufacturing"):
+                   limit: int = 4000, activity: str = "manufacturing",
+                   query: str = ""):
         """候选产品：有该活动配方、且已发布的物品。"""
         sql = ("SELECT DISTINCT t.type_id, t.name, t.group_id, t.category_id, t.market_group_id,"
                " t.volume, t.packaged_volume, b.blueprint_type_id"
@@ -379,6 +380,11 @@ class MarketData:
         if group_id:
             sql += " AND t.group_id=?"
             params.append(int(group_id))
+        query = (query or "").strip()
+        if query:
+            like = "%%%s%%" % query.replace("%", "")
+            sql += " AND (t.name LIKE ? OR t.name_en LIKE ?)"
+            params.extend([like, like])
         sql += " LIMIT ?"
         params.append(int(limit))
         return [dict(r) for r in self.store.q(sql, params)]
@@ -387,11 +393,12 @@ class MarketData:
                        limit: int = 100, min_price: float = 0.0, min_volume: int = 0,
                        sort: str = "margin", me: float = 10, te: float = 20,
                        activity: str = "manufacturing", refresh_market: bool = False,
-                       region_id: int = None, scan_limit: int = 1500) -> dict:
+                       region_id: int = None, scan_limit: int = 1500,
+                       query: str = "") -> dict:
         """按「自造成本 vs 市场卖价」排序，找利润率最高的产品。"""
         region_id = int(region_id or self.config.get("region_id") or 10000002)
         rows = self.candidates(market_group_id, category_id, group_id,
-                               limit=scan_limit, activity=activity)
+                               limit=scan_limit, activity=activity, query=query)
         if not rows:
             return {"ok": True, "rows": [], "scanned": 0,
                     "note": "没有找到候选产品；请先导入 SDE 或换一个分类。"}
