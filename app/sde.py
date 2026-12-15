@@ -17,6 +17,8 @@
   typeDogma.jsonl                工业加成属性（strEngMatBonus 等）
   industryModifierSources.jsonl  哪些类型提供工业加成、对应哪个属性
   mapSolarSystems.jsonl / mapRegions.jsonl  星系名与安等
+  npcCorporations.jsonl / factions.jsonl  NPC 军团与势力（LP 商店）
+  planetSchematics.jsonl              行星开发配方
 """
 
 from __future__ import annotations
@@ -84,6 +86,14 @@ SQL = {
   " name_en=excluded.name_en,faction_id=excluded.faction_id,"
   " ticker=excluded.ticker,lp_offer_tables=excluded.lp_offer_tables,"
   " has_lp_store=excluded.has_lp_store,deleted=excluded.deleted"),
+  "planet_schematics": (
+  "INSERT INTO planet_schematics(schematic_id,name,name_en,cycle_time,"
+  "output_type_id,output_quantity,inputs,pins) VALUES(?,?,?,?,?,?,?,?)"
+  " ON CONFLICT(schematic_id) DO UPDATE SET name=excluded.name,"
+  " name_en=excluded.name_en,cycle_time=excluded.cycle_time,"
+  " output_type_id=excluded.output_type_id,"
+  " output_quantity=excluded.output_quantity,inputs=excluded.inputs,"
+  " pins=excluded.pins"),
     "blueprint_activities": (
         "INSERT INTO blueprint_activities(blueprint_type_id,activity,time,max_production_limit)"
         " VALUES(?,?,?,?) ON CONFLICT(blueprint_type_id,activity) DO UPDATE SET"
@@ -125,7 +135,8 @@ TABLES = ["types", "groups", "categories", "market_groups", "meta_groups",
           "blueprint_activities", "activity_materials", "activity_products",
           "activity_skills", "type_materials", "type_bonus_attributes",
           "dogma_attributes", "industry_modifier_sources", "target_filters",
-          "solar_systems", "regions", "npc_corporations", "npc_factions"]
+          "solar_systems", "regions", "npc_corporations", "npc_factions",
+          "planet_schematics"]
 
 BATCH = 4000
 
@@ -468,6 +479,33 @@ class SDE:
                 rows.append((record.get("_key"), _loc(record.get("name"), langs),
                              _loc(record.get("name"), ("en",))))
             self._flush(conn, "regions", rows)
+
+            # ---------- 行星配方 ----------
+            stage("导入行星开发配方", "planet_schematics")
+            rows = []
+            for record in self._iter(zf, "planetSchematics.jsonl", processed):
+                item_types = record.get("types") or []
+                outputs = [item for item in item_types if not item.get("isInput")]
+                inputs = [
+                    {"type_id": item.get("_key"),
+                     "quantity": utils.as_int(item.get("quantity"))}
+                    for item in item_types if item.get("isInput")
+                ]
+                if not outputs:
+                    continue
+                output = outputs[0]
+                rows.append((
+                    record.get("_key"),
+                    _loc(record.get("name"), langs),
+                    _loc(record.get("name"), ("en",)),
+                    utils.as_int(record.get("cycleTime")),
+                    output.get("_key"),
+                    utils.as_int(output.get("quantity")),
+                    utils.jdumps(inputs),
+                    utils.jdumps(record.get("pins") or []),
+                ))
+            self._flush(conn, "planet_schematics", rows)
+            counts["planet_schematics"] = len(rows)
 
             # ---------- NPC 势力 / 军团（LP 商店用） ----------
             stage("导入 NPC 势力与军团", "npc_corporations")

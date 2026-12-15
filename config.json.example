@@ -40,6 +40,17 @@
   "lp_output_price_mode": "buy",
   "lp_required_price_mode": "sell",
 
+  "planet_input_price_mode": "buy",
+  "planet_output_price_mode": "sell",
+  "planet_sales_tax": 0.015,
+  "planet_broker_fee": 0.01,
+  "planet_import_tax": 0.05,
+  "planet_export_tax": 0.10,
+  "planet_cc_skill": 4,
+  "planet_min_tier": 2,
+  "planet_optimize": false,
+  "planet_hours": 25,
+
   "concurrency": 4,
   "compatibility_date": "2026-08-18",
   "user_agent": "eve-industry-local/0.1 (+https://developers.eveonline.com/)"

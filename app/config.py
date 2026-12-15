@@ -599,6 +599,18 @@ DEFAULT_CONFIG = {
     "lp_output_price_mode": "buy",      # 原版默认：获得商品按买单估价
     "lp_required_price_mode": "sell",   # 原版默认：所需物品按卖单估价
 
+    # 行星开发
+    "planet_input_price_mode": "buy",   # 进口材料估价口径
+    "planet_output_price_mode": "sell", # 出口成品估价口径
+    "planet_sales_tax": 0.015,          # 出售时的销售税
+    "planet_broker_fee": 0.01,          # 买卖时的中介费
+    "planet_import_tax": 0.05,          # 高安 NPC 海关进口税率（5%）
+    "planet_export_tax": 0.10,          # 高安 NPC 海关出口税率（10%）
+    "planet_cc_skill": 4,               # 指挥中心升级理论等级（0-5）
+    "planet_min_tier": 2,               # 最低生产层级：默认把 P1 当来料，自己生产 P2+
+    "planet_optimize": False,           # 优化：遇到负利润中间环节改为外购
+    "planet_hours": 25,                 # 进口/出口材料清单显示多少小时的量
+
     # SDE
     "sde_url": SDE_ZIP_URL,
     "sde_auto_update_hours": 24,

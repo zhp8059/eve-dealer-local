@@ -535,6 +535,20 @@ CREATE TABLE IF NOT EXISTS lp_store_state (
     error           TEXT
 );
 
+-- ---------------- 行星工业（SDE planetSchematics.jsonl） ----------------
+CREATE TABLE IF NOT EXISTS planet_schematics (
+    schematic_id     INTEGER PRIMARY KEY,
+    name             TEXT,
+    name_en          TEXT,
+    cycle_time       INTEGER DEFAULT 0,
+    output_type_id   INTEGER,
+    output_quantity  INTEGER DEFAULT 0,
+    inputs           TEXT,
+    pins             TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_planet_schematics_output
+    ON planet_schematics(output_type_id);
+
 CREATE TABLE IF NOT EXISTS meta (
     k TEXT PRIMARY KEY,
     v TEXT

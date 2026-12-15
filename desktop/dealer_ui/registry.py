@@ -35,4 +35,10 @@ MODULES = [
         "module": "desktop.dealer_ui.lp_store",
         "class": "LPStoreWindow",
     },
+    {
+        "key": "planets",
+        "label": "行星开发",
+        "module": "desktop.dealer_ui.planets",
+        "class": "PlanetWindow",
+    },
 ]
