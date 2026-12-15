@@ -53,4 +53,10 @@ MODULES = [
         "module": "desktop.dealer_ui.profiles",
         "class": "CharacterProfileWindow",
     },
+    {
+        "key": "corp-director",
+        "label": "军团总监",
+        "module": "desktop.dealer_ui.corp_director",
+        "class": "CorpDirectorWindow",
+    },
 ]
