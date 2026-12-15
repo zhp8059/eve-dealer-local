@@ -179,6 +179,7 @@ class ContractAnalyzerTests(unittest.TestCase):
             (2100, "测试T2产品", "Test T2 Product", 25, 6, 2, 2),
             (2001, "测试T1蓝图", "Test T1 Blueprint", 105, 9, None, None),
             (1201, "数据核心", "Datacore", 0, 4, None, None),
+            (34201, "加速装置解码器", "Accelerant Decryptor", 1304, 35, None, None),
         ):
             self.store.x(
                 "INSERT INTO types(type_id,name,name_en,group_id,category_id,"
@@ -213,7 +214,9 @@ class ContractAnalyzerTests(unittest.TestCase):
             (2100, 10000002, 150, 200, 1000, 1000, "test"),
             (1201, 10000002, 900, 1000, 1000, 1000, "test"),
             (1000, 10000002, 80000, 100000, 10, 10, "test"),
+            (34201, 10000002, 900, 1000, 100, 100, "test"),
         ])
+        self.store.put_prices([(34201, 900, 950)])
         self.analyzer = ContractAnalyzer(
             self.store, self.market, self.config, cost_index=0.0)
 
@@ -273,6 +276,17 @@ class ContractAnalyzerTests(unittest.TestCase):
             {"contract_id": 3, "title": "BPC pack", "price": 2000.0}, pack_items)
         self.assertEqual(pack["other_item_count"], 1)
         self.assertEqual(pack["category"], "原本拷贝")
+
+    def test_invention_decryptor_is_applied(self):
+        base_cost = self.analyzer._invention_result(2001)["total_cost"]
+        self.assertIsNotNone(self.analyzer.invention_cost(2000, 10))
+        self.config["invention_decryptor_type_id"] = 34201
+        analyzer = ContractAnalyzer(
+            self.store, self.market, self.config, cost_index=0.0)
+        cost = analyzer.invention_cost(2000, 10)
+        # 加速装置：成功率 ×1.2（0.5→0.6）、流程 +1（10→11）、解码器成本 1000。
+        expected = (base_cost + 1000.0) / 0.6 * (10.0 / 11.0)
+        self.assertAlmostEqual(cost, expected, places=4)
 
     def test_mixed_pack_category(self):
         items = [

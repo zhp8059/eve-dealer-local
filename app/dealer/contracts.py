@@ -10,12 +10,14 @@ ESI 的公开合同列表对一个星域可能有数万条，因此本模块先�
 - 估价使用配置的价格来源（默认吉他卖单，盘口缺失时回退调整价/平均价）；
 - 成本指数使用当前配置空间站所在星系的制造成本指数；
 - 建筑/改装件只应用设置里的手动减免项，没有读取具体建筑和改装件。
-发明成本的“评论”只计 SDE 发明材料与制造费用，不包含 T1 拷贝/解密器成本。
+发明成本的“评论”计 SDE 发明材料与制造费用；设置页选了发明解码器时，
+还会计入该解码器的成功率/流程修正和本地价格。仍不包含 T1 拷贝成本。
 """
 
 from __future__ import annotations
 
 from .. import industry, utils
+from . import invention as inventionmod
 
 
 BLUEPRINT_TITLE_KEYWORDS = (
@@ -448,12 +450,15 @@ class ContractAnalyzer:
         return result
 
     def invention_cost(self, blueprint_type_id, target_runs):
-        """估算发明出目标 BPC 的期望成本；SDE 不含 T1 拷贝/解密器成本。"""
+        """估算发明出目标 BPC 的期望成本；可应用设置页选择的发明解码器。"""
         bp_type = int(blueprint_type_id)
         target_runs = max(1, utils.as_int(target_runs, 1))
         key = (bp_type, target_runs)
         if key in self._invention_cache:
             return self._invention_cache[key]
+        decryptor = inventionmod.decryptor_info(
+            self.config.get("invention_decryptor_type_id") or 0)
+        decryptor_cost = self.unit_price(decryptor["type_id"]) if decryptor else 0.0
         sources = self.store.q(
             "SELECT blueprint_type_id, quantity, probability"
             " FROM activity_products WHERE product_type_id=? AND activity='invention'",
@@ -475,6 +480,12 @@ class ContractAnalyzer:
             runs_per_success = (utils.as_int(target.get("quantity"))
                                 or utils.as_int(row["quantity"]) or 1)
             cost = utils.num(result.get("total_cost"))
+            if decryptor:
+                probability *= utils.num(decryptor.get("probability_multiplier"), 1.0)
+                probability = min(1.0, probability)
+                runs_per_success = max(
+                    1, runs_per_success + utils.as_int(decryptor.get("runs_modifier")))
+                cost += decryptor_cost
             expected = cost / max(probability, 0.001) * (
                 target_runs / max(1, runs_per_success))
             if best is None or expected < best:

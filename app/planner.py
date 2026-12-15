@@ -58,7 +58,8 @@ def multi_level(store, root_type_id: int = None, root_blueprint_type_id: int = N
                 build_types=None, buy_types=None, prices: dict = None,
                 market: dict = None, config: dict = None, bonuses: dict = None,
                 inventory: dict = None, skill_levels: dict = None,
-                cost_index: float = 0.0, use_inventory_intermediates: bool = True) -> dict:
+                cost_index: float = 0.0, use_inventory_intermediates: bool = True,
+                blueprint_levels: dict = None) -> dict:
     """展开多级物料清单。
 
     build_types / buy_types：明确指定「自己造」/「直接买」的物品集合；
@@ -162,6 +163,18 @@ def multi_level(store, root_type_id: int = None, root_blueprint_type_id: int = N
             job_runs = int(math.ceil(needed / per_run_quantity))
             produced = job_runs * per_run_quantity
             surplus = produced - needed
+            job_me, job_te = utils.num(me), utils.num(te)
+            if blueprint_levels:
+                override = blueprint_levels.get(int(bp_id))
+                if isinstance(override, dict):
+                    job_me = utils.num(override.get("me", job_me))
+                    job_te = utils.num(override.get("te", job_te))
+                elif override:
+                    try:
+                        job_me = utils.num(override[0])
+                        job_te = utils.num(override[1])
+                    except Exception:
+                        pass
 
             activities = store.blueprint_activities(bp_id)
             payload = activities.get(act) or {}
@@ -169,13 +182,13 @@ def multi_level(store, root_type_id: int = None, root_blueprint_type_id: int = N
                 act, skill_levels or {}, config)
             base_time = payload.get("time") or 0
             time_seconds = industry.job_time_seconds(
-                base_time, job_runs, te, time_factor, skill_factor)
+                base_time, job_runs, job_te, time_factor, skill_factor)
 
             materials = []
             eiv = 0.0
             for material in payload.get("materials") or []:
                 qty = industry.me_adjusted_quantity(
-                    material["quantity"], job_runs, me, material_factor, act, rounding)
+                    material["quantity"], job_runs, job_me, material_factor, act, rounding)
                 materials.append({"type_id": material["type_id"], "quantity": qty,
                                   "base_quantity": material["quantity"]})
                 # EIV 用 ME0 基准量（实测与 ME / 建筑 / rig 无关）
@@ -205,7 +218,7 @@ def multi_level(store, root_type_id: int = None, root_blueprint_type_id: int = N
                 "quantity_per_run": per_run_quantity,
                 "quantity_produced": produced,
                 "surplus": surplus,
-                "me": me, "te": te,
+                "me": job_me, "te": job_te,
                 "time_seconds": time_seconds,
                 "time_text": utils.fmt_duration(time_seconds),
                 "job_cost": cost_breakdown["total"],

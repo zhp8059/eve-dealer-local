@@ -317,8 +317,8 @@ CREATE TABLE IF NOT EXISTS assets (
 );
 CREATE INDEX IF NOT EXISTS idx_assets_type ON assets(scope, type_id);
 
-CREATE TABLE IF NOT EXISTS blueprints (
-    scope               TEXT,
+  CREATE TABLE IF NOT EXISTS blueprints (
+  scope               TEXT,
     item_id             INTEGER,
     type_id             INTEGER,
     material_efficiency INTEGER DEFAULT 0,
@@ -329,8 +329,19 @@ CREATE TABLE IF NOT EXISTS blueprints (
     location_flag       TEXT,
     fetched_at          INTEGER,
     PRIMARY KEY (scope, item_id)
-);
-CREATE INDEX IF NOT EXISTS idx_blueprints_type ON blueprints(scope, type_id);
+  );
+  CREATE INDEX IF NOT EXISTS idx_blueprints_type ON blueprints(scope, type_id);
+
+  -- 用户自己的蓝图库（BPO/BPC 的 ME/TE/流程记录，不随 ESI 缓存清空）
+  CREATE TABLE IF NOT EXISTS my_blueprints (
+  blueprint_type_id INTEGER PRIMARY KEY,
+  material_efficiency INTEGER DEFAULT 0,
+  time_efficiency INTEGER DEFAULT 0,
+  runs INTEGER DEFAULT -1,
+  source TEXT DEFAULT 'manual',
+  note TEXT,
+  updated_at INTEGER
+  );
 
 CREATE TABLE IF NOT EXISTS industry_jobs (
     scope                  TEXT,
@@ -1509,6 +1520,66 @@ class Store:
     def blueprints_meta(self, scope: str):
         row = self.q1("SELECT COUNT(*) n, MAX(fetched_at) ts FROM blueprints WHERE scope=?", (scope,))
         return {"entries": row["n"] or 0, "fetched_at": row["ts"]}
+
+    # ------------------------------------------------------------------
+    # 我的蓝图库
+    # ------------------------------------------------------------------
+    def my_blueprints(self) -> list:
+        return [dict(r) for r in self.q(
+            "SELECT * FROM my_blueprints ORDER BY blueprint_type_id")]
+
+    def my_blueprint(self, blueprint_type_id: int):
+        row = self.q1(
+            "SELECT * FROM my_blueprints WHERE blueprint_type_id=?",
+            (int(blueprint_type_id),))
+        return dict(row) if row else None
+
+    def upsert_my_blueprint(self, blueprint_type_id: int,
+                            material_efficiency=0, time_efficiency=0,
+                            runs=-1, source: str = "manual", note: str = ""):
+        ts = utils.now()
+        self.x(
+            "INSERT INTO my_blueprints(blueprint_type_id,material_efficiency,"
+            "time_efficiency,runs,source,note,updated_at) VALUES(?,?,?,?,?,?,?)"
+            " ON CONFLICT(blueprint_type_id) DO UPDATE SET"
+            " material_efficiency=excluded.material_efficiency,"
+            " time_efficiency=excluded.time_efficiency, runs=excluded.runs,"
+            " source=excluded.source, note=excluded.note,"
+            " updated_at=excluded.updated_at",
+            (int(blueprint_type_id), utils.as_int(material_efficiency),
+             utils.as_int(time_efficiency), utils.as_int(runs, -1),
+             str(source or "manual"), str(note or ""), ts))
+        return self.my_blueprint(blueprint_type_id)
+
+    def delete_my_blueprint(self, blueprint_type_id: int) -> bool:
+        cur = self.conn().execute(
+            "DELETE FROM my_blueprints WHERE blueprint_type_id=?",
+            (int(blueprint_type_id),))
+        self.conn().commit()
+        return cur.rowcount > 0
+
+    def import_my_blueprints_from_esi(self, overwrite: bool = False) -> dict:
+        """把 ESI 缓存中的蓝图按「最高 ME、其次 TE」合并进我的蓝图库。"""
+        type_ids = [utils.as_int(r["type_id"]) for r in self.q(
+            "SELECT DISTINCT type_id FROM blueprints WHERE type_id IS NOT NULL")]
+        imported = 0
+        skipped = 0
+        for type_id in type_ids:
+            best = self.q1(
+                "SELECT material_efficiency, time_efficiency, runs FROM blueprints"
+                " WHERE type_id=? ORDER BY material_efficiency DESC,"
+                " time_efficiency DESC, runs DESC LIMIT 1", (type_id,))
+            if not best:
+                continue
+            if self.my_blueprint(type_id) and not overwrite:
+                skipped += 1
+                continue
+            self.upsert_my_blueprint(
+                type_id, best["material_efficiency"], best["time_efficiency"],
+                best["runs"] if best["runs"] is not None else -1,
+                "ESI", "从 ESI 蓝图缓存导入")
+            imported += 1
+        return {"imported": imported, "skipped": skipped, "types": len(type_ids)}
 
     def replace_jobs(self, scope: str, rows) -> int:
         ts = utils.now()

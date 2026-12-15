@@ -77,4 +77,10 @@ MODULES = [
         "module": "desktop.dealer_ui.secretary",
         "class": "SecretaryWindow",
     },
+    {
+        "key": "blueprint-library",
+        "label": "我的蓝图库",
+        "module": "desktop.dealer_ui.blueprint_library",
+        "class": "BlueprintLibraryWindow",
+    },
 ]

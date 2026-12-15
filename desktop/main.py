@@ -92,6 +92,7 @@ from app import industry                  # noqa: E402
 from app import planner                   # noqa: E402
 from app import research                  # noqa: E402
 from app import utils                     # noqa: E402
+from app.dealer import invention as inventionmod  # noqa: E402
 from app.icons import IconCache           # noqa: E402
 from app.store import Store               # noqa: E402
 from desktop.login import (CallbackServer, callback_path,   # noqa: E402
@@ -749,6 +750,33 @@ class IndustrialApp:
                                                            pady=(8, 12))
         self.param_info = ttk.Label(param_grid, text="", foreground="#888")
         self.param_info.grid(row=3, column=1, columnspan=5, sticky="w", pady=(8, 12))
+
+        ttk.Label(set_tab, text="发明", font=("Microsoft YaHei UI", 10, "bold")).grid(
+            row=row, column=0, sticky="w"); row += 1
+        inv_row = ttk.Frame(set_tab)
+        inv_row.grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 12)); row += 1
+        ttk.Label(inv_row, text="发明解码器").pack(side="left")
+        self._decryptor_by_label = {}
+        labels = []
+        try:
+            options = inventionmod.decryptor_options(self.store)
+        except Exception:
+            options = inventionmod.decryptor_options()
+        for option in options:
+            label = option.get("name") or str(option.get("type_id"))
+            if label in self._decryptor_by_label:
+                label = "%s（%s）" % (label, option.get("type_id"))
+            self._decryptor_by_label[label] = int(option.get("type_id") or 0)
+            labels.append(label)
+        self.invention_decryptor_var = tk.StringVar(value="不使用")
+        ttk.Combobox(inv_row, textvariable=self.invention_decryptor_var,
+                     state="readonly", width=28, values=labels).pack(
+            side="left", padx=(4, 8))
+        ttk.Button(inv_row, text="保存发明设置",
+                   command=self.save_invention_settings).pack(side="left")
+        ttk.Label(inv_row, foreground="#888",
+                  text="合同分析的发明成本会使用所选解码器；仍需自行考虑 T1 拷贝成本"
+                  ).pack(side="left", padx=(8, 0))
 
         ttk.Label(set_tab, text="静态数据（SDE）", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
@@ -1853,6 +1881,15 @@ class IndustrialApp:
         except Exception:
             pass
         try:
+            decryptor_id = utils.as_int(
+                self.config.get("invention_decryptor_type_id") or 0)
+            decryptor_label = next(
+                (name for name, value in self._decryptor_by_label.items()
+                 if value == decryptor_id), "不使用")
+            self.invention_decryptor_var.set(decryptor_label)
+        except Exception:
+            pass
+        try:
             chars = self.characters()
             if not chars:
                 token_lines.append("已存角色：0 个（尚未登录过，或令牌在启动迁移中被标记为失效）")
@@ -2006,6 +2043,17 @@ class IndustrialApp:
             self.config,
             [self.store.type_by_id(i) for i in product_ids])
 
+    def _blueprint_levels(self):
+        try:
+            return {
+                int(row["blueprint_type_id"]): (
+                    utils.num(row["material_efficiency"]),
+                    utils.num(row["time_efficiency"]))
+                for row in self.store.my_blueprints()
+            }
+        except Exception:
+            return {}
+
     def search_plan_targets(self):
         """按名字搜索有制造配方的产品（目标产品的来源，不依赖物品列表）。"""
         q = (self.plan_target_query.get() or "").strip()
@@ -2075,7 +2123,9 @@ class IndustrialApp:
                 max_depth=depth,
                 config=self.config, prices=ctx["prices"], market=ctx["market"],
                 bonuses=ctx["bonuses"], inventory=ctx["inventory"],
-                skill_levels=ctx["skill_levels"], cost_index=ctx["cost_index"])
+                skill_levels=ctx["skill_levels"], cost_index=ctx["cost_index"],
+                blueprint_levels=(self._blueprint_levels()
+                                  if self.config.get("use_my_blueprints") else None))
         except Exception as exc:
             self.plan_summary.configure(text="生成计划失败：%s" % exc)
             return
@@ -2780,6 +2830,18 @@ class IndustrialApp:
             self.refresh_settings_view(fetch_official=False)
         except Exception:
             pass
+
+    def save_invention_settings(self):
+        label = self.invention_decryptor_var.get()
+        type_id = int(self._decryptor_by_label.get(label, 0) or 0)
+        self.config["invention_decryptor_type_id"] = type_id
+        try:
+            cfgmod.save_config(self.config)
+            note = "发明解码器已保存"
+        except Exception as exc:
+            note = "写盘失败（%s），本次运行内生效" % str(exc)[:40]
+        utils.log("发明解码器：%s（type_id %s）", label, type_id)
+        self.status.set(note)
 
     def open_logs(self):
         if logsetup.open_folder(cfgmod.ROOT):

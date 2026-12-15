@@ -592,9 +592,13 @@ DEFAULT_CONFIG = {
     "include_job_cost": True,
     "include_job_tax": True,
     "security_modifier": None,      # None = 按生产星系安等自动判定；也可强制 highsec/lowsec/nullsec
+    # 生产规划优先使用「我的蓝图库」中记录的 ME/TE；未记录的蓝图回退到界面输入。
+    "use_my_blueprints": False,
 
     # 采购价来源
     "custom_prices": {},            # {"34": 5.5}  按 type_id 指定单价
+    # 发明：合同分析估算发明成本时使用的解码器；0 = 不使用
+    "invention_decryptor_type_id": 0,
 
     # 精炼 / 物资估价
     # 设施基础产率（已包含建筑、安等、改装件和空间站声望的综合结果）
