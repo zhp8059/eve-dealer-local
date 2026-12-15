@@ -26,6 +26,7 @@ from . import APP_NAME, APP_ID, __version__
 from . import config as cfgmod
 from . import industry, market as marketmod, planner, research, secret_check, secure
 from . import utils
+from .dealer import profiles as profile_service
 from .esi import ESI, ESIError
 from .inventory import IndustryData
 from .market import MarketData
@@ -231,15 +232,22 @@ class App:
             character_id = active["character_id"] if active else None
         if not character_id:
             return {}
+        character_id = int(character_id)
+        profile = self.store.character_profile(character_id)
+        manual = profile_service.normalize_profile(profile)["skills"]
+        if not profile.get("auto_skills", True):
+            # 手动模式：不请求 ESI，未覆盖的技能按 0 级。
+            return manual
         cached = self.store.kv_get("skills:%s" % character_id)
         if cached and utils.now() - cached.get("_at", 0) < 3600:
-            return {int(k): v for k, v in (cached.get("levels") or {}).items()}
+            base = {int(k): v for k, v in (cached.get("levels") or {}).items()}
+            return profile_service.merge_profile_skills(profile, base)
         result = self.data.character_skills(int(character_id))
         if result.get("ok"):
             payload_out = {"levels": result["levels"], "_at": utils.now()}
             self.store.kv_set("skills:%s" % character_id, payload_out)
-            return {int(k): v for k, v in result["levels"].items()}
-        return {}
+            return profile_service.merge_profile_skills(profile, result["levels"])
+        return manual
 
     def inventory_context(self, payload: dict, cfg: dict) -> tuple:
         inv_cfg = (payload or {}).get("inventory") or {}

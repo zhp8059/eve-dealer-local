@@ -47,4 +47,10 @@ MODULES = [
         "module": "desktop.dealer_ui.product_analysis",
         "class": "ProductAnalysisWindow",
     },
+    {
+        "key": "character-profile",
+        "label": "人物档案",
+        "module": "desktop.dealer_ui.profiles",
+        "class": "CharacterProfileWindow",
+    },
 ]

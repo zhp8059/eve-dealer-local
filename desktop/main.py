@@ -110,6 +110,8 @@ class IndustrialApp:
         self.config = config
         # 复用内核的 App（含 Store / MarketData / ESI / SSO / 上下文构造），不再自己拼装
         self.core = core or Core(config)
+        # 功能模块窗口由 root 打开；需要访问主窗口当前角色/研究选项时用这个引用。
+        self.core._main_window = self
         self.store = self.core.store
         self.market = self.core.market
         self.icons = IconCache(os.path.join(cfgmod.DATA_DIR, "icons"))
@@ -152,7 +154,7 @@ class IndustrialApp:
         self.char_var = tk.StringVar(value="（未登录）")
         self.char_box = ttk.Combobox(bar, textvariable=self.char_var, width=20, state="readonly")
         self.char_box.pack(side="left")
-        self.char_box.bind("<<ComboboxSelected>>", lambda _e: self.load_data_views())
+        self.char_box.bind("<<ComboboxSelected>>", self._on_character_selected)
         self.login_btn = ttk.Button(bar, text="登录 EVE", command=self.login_flow)
         self.login_btn.pack(side="left", padx=4)
         ttk.Button(bar, text="刷新数据", command=self.refresh_data).pack(side="left")
@@ -1326,7 +1328,11 @@ class IndustrialApp:
         self.char_box.configure(values=names)
         if names:
             if self.char_var.get() not in names:
-                self.char_var.set(names[0])
+                active = self.store.active_character()
+                active_name = None
+                if active:
+                    active_name = active.get("name") or str(active.get("character_id"))
+                self.char_var.set(active_name if active_name in names else names[0])
         else:
             self.char_var.set("（未登录）")
         return rows
@@ -1338,6 +1344,16 @@ class IndustrialApp:
             if (r.get("name") or str(r.get("character_id"))) == name:
                 return int(r["character_id"])
         return None
+
+    def _on_character_selected(self, _event=None):
+        """顶部角色切换后，同步数据库活动角色并刷新本地视图。"""
+        cid = self.current_character_id()
+        if cid:
+            try:
+                self.store.set_active(int(cid))
+            except Exception as exc:
+                utils.log("设置活动角色失败：%s", exc)
+        self.load_data_views()
 
     def login_flow(self):
         """在系统浏览器里完成 EVE 授权，本地临时监听一次回调。"""

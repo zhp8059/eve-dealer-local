@@ -11,6 +11,7 @@
   * 系统成本指数、工业设施
   * 角色/军团库存与蓝图
   * 工业项目快照、用户方案
+  * 人物档案（技能覆盖、商业植入体、声望）
 """
 
 from __future__ import annotations
@@ -52,6 +53,17 @@ CREATE TABLE IF NOT EXISTS characters (
     -- 只有 ok（或空，兼容旧行）才允许同步；其它状态等用户重新登录确认。
     link_state       TEXT DEFAULT '',
     link_state_at    INTEGER
+);
+
+-- 人物档案：每个角色一份技能覆盖、植入体与声望。
+-- skills/standings/implants 都是 JSON 文本；没有行时按默认（自动采用 ESI 技能）处理。
+CREATE TABLE IF NOT EXISTS character_profiles (
+    character_id  INTEGER PRIMARY KEY,
+    auto_skills   INTEGER DEFAULT 1,
+    skills        TEXT,
+    standings     TEXT,
+    implants      TEXT,
+    updated_at    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS http_cache (
@@ -721,6 +733,44 @@ class Store:
             row = self.q1("SELECT * FROM characters ORDER BY last_used DESC LIMIT 1")
         return dict(row) if row else None
 
+    def character_profile(self, character_id: int) -> dict:
+        """读取人物档案；不存在时返回默认档案。"""
+        character_id = int(character_id)
+        row = self.q1(
+            "SELECT auto_skills, skills, standings, implants, updated_at"
+            " FROM character_profiles WHERE character_id=?", (character_id,))
+        if row is None:
+            return {
+                "character_id": character_id, "auto_skills": True,
+                "skills": {}, "standings": {}, "implants": {},
+                "updated_at": 0,
+            }
+        return {
+            "character_id": character_id,
+            "auto_skills": bool(row["auto_skills"]),
+            "skills": utils.jloads(row["skills"], {}) or {},
+            "standings": utils.jloads(row["standings"], {}) or {},
+            "implants": utils.jloads(row["implants"], {}) or {},
+            "updated_at": utils.as_int(row["updated_at"]),
+        }
+
+    def put_character_profile(self, character_id: int, profile: dict) -> int:
+        """保存人物档案。skills/standings/implants 会以 JSON 落盘。"""
+        character_id = int(character_id)
+        profile = profile or {}
+        return self.x(
+            "INSERT INTO character_profiles(character_id,auto_skills,skills,"
+            "standings,implants,updated_at) VALUES(?,?,?,?,?,?)"
+            " ON CONFLICT(character_id) DO UPDATE SET"
+            " auto_skills=excluded.auto_skills, skills=excluded.skills,"
+            " standings=excluded.standings, implants=excluded.implants,"
+            " updated_at=excluded.updated_at",
+            (character_id, 1 if profile.get("auto_skills", True) else 0,
+             utils.jdumps(profile.get("skills") or {}),
+             utils.jdumps(profile.get("standings") or {}),
+             utils.jdumps(profile.get("implants") or {}),
+             utils.now()))
+
     def upsert_character(self, data: dict) -> None:
         cols = ["character_id", "name", "corporation_id", "corporation_name", "alliance_id",
                 "scopes", "owner_hash", "refresh_token", "access_token", "access_expires",
@@ -801,6 +851,7 @@ class Store:
         c.commit()
 
     def delete_character(self, character_id: int) -> int:
+        self.x("DELETE FROM character_profiles WHERE character_id=?", (int(character_id),))
         return self.x("DELETE FROM characters WHERE character_id=?", (int(character_id),))
 
     def refresh_token(self, character_id: int):
