@@ -12,7 +12,9 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import utils                                       # noqa: E402
+from app import config as cfgmod                           # noqa: E402
 from app.dealer import corp                                 # noqa: E402
+from app.inventory import IndustryData                      # noqa: E402
 from app.store import Store                                 # noqa: E402
 
 
@@ -144,6 +146,61 @@ class CorpDirectorTests(unittest.TestCase):
         row = result["rows"][0]
         self.assertEqual(row["fuel_per_day"], 0.0)
         self.assertEqual(row["cost_per_day"], 0.0)
+
+    def test_extended_scope_tier_is_optional(self):
+        extended = cfgmod.scopes_for_tier("corporation_extended")
+        self.assertIn("esi-industry.read_corporation_mining.v1", extended)
+        self.assertIn("esi-wallet.read_corporation_wallets.v1", extended)
+        self.assertNotIn("esi-industry.read_corporation_mining.v1",
+                         cfgmod.ALL_SCOPES)
+        self.assertNotIn("esi-wallet.read_corporation_wallets.v1",
+                         cfgmod.ALL_SCOPES)
+
+    def test_fetch_corporation_mining_and_wallet(self):
+        class FakeESI:
+            def __init__(self):
+                self.calls = []
+
+            def get_paged(self, path, params=None, **kwargs):
+                self.calls.append(("paged", path, kwargs.get("character_id")))
+                if path.endswith("/mining/extractions/"):
+                    return [{"structure_id": 9001, "moon_id": 40000001,
+                             "chunk_arrival_time": "2026-12-17T00:00:00Z"}]
+                if path.endswith("/mining/observers/"):
+                    return [{"observer_id": 7001, "structure_id": 9001},
+                            {"observer_id": 7002, "structure_id": 9001}]
+                if path.endswith("/mining/observers/7001/"):
+                    return [{"character_id": 1001, "type_id": 34, "quantity": 500}]
+                if path.endswith("/mining/observers/7002/"):
+                    raise RuntimeError("forbidden")
+                if "/wallets/3/journal/" in path:
+                    return [{"id": 11, "amount": -100}]
+                if "/wallets/3/transactions/" in path:
+                    return [{"transaction_id": 12, "type_id": 34}]
+                raise AssertionError(path)
+
+            def get_data(self, path, **kwargs):
+                self.calls.append(("data", path, kwargs.get("character_id")))
+                if path.endswith("/wallets/"):
+                    return [{"division": 3, "balance": 12345}]
+                raise AssertionError(path)
+
+        esi = FakeESI()
+        data = IndustryData(self.store, esi, {})
+        mining = data.fetch_corporation_mining(500, 1001)
+        self.assertEqual(mining["extractions"], 1)
+        self.assertEqual(mining["observers"], 2)
+        self.assertEqual(mining["errors"], 1)
+        stored = data.corporation_mining(500)
+        self.assertEqual(stored["ledger"]["7001"][0]["quantity"], 500)
+        self.assertIn("7002", stored["errors"])
+        wallet = data.fetch_corporation_wallet(500, 1001, division=3)
+        self.assertEqual(wallet["balances"], 1)
+        self.assertEqual(wallet["journal"], 1)
+        self.assertEqual(wallet["transactions"], 1)
+        self.assertEqual(data.corporation_wallet_balances(500)[0]["balance"], 12345)
+        self.assertEqual(data.corporation_wallet(500, 3)["journal"][0]["id"], 11)
+        self.assertIn(("data", "/corporations/500/wallets/", 1001), esi.calls)
 
 
 if __name__ == "__main__":

@@ -64,10 +64,12 @@ REGIONS = {
 # 需要的 ESI scope。**注册 EVE 应用时必须把下面全部勾上**（SSO 按并集校验，
 # 请求未勾选的 scope 会以 invalid_scope 拒绝）。
 #
-# 但**登录时按需请求**，分两档 —— 参考 ceve-industry.cn 的做法（它的「授权人物」
+# 但**登录时按需请求**，分三档 —— 参考 ceve-industry.cn 的做法（它的「授权人物」
 # 与「授权人物+军团」是两个不同长度的 scope 列表）：
 #   character    只拿个人数据，权限最小，能用的功能也够日常用
 #   corporation  额外拿军团数据（军团工业项目 / 蓝图 / 资产 / 建筑 / 部门）
+#   corporation_extended  再额外拿军团月矿与钱包数据；需要自定义 Client ID 在
+#                EVE 开发者门户登记相应只读 scope（内置 Client ID 不保证支持）
 # 这样「只想算算自己蓝图」的人不必把军团的读取权限也交出来。
 SCOPES_CHARACTER = [
     # 工业项目（个人）
@@ -95,17 +97,29 @@ SCOPES_CORPORATION = [
     "esi-corporations.read_divisions.v1",
 ]
 
+SCOPES_CORPORATION_EXTENDED = [
+    # 军团月矿：提取周期、观察者、开采明细（总监 / 其他角色，只读）
+    "esi-industry.read_corporation_mining.v1",
+    # 军团钱包：余额、日志、交易（需要财务角色，只读）
+    "esi-wallet.read_corporation_wallets.v1",
+]
+
 SCOPE_TIERS = {
     "character": list(SCOPES_CHARACTER),
     "corporation": list(SCOPES_CHARACTER) + list(SCOPES_CORPORATION),
+    "corporation_extended": (list(SCOPES_CHARACTER) + list(SCOPES_CORPORATION) +
+                             list(SCOPES_CORPORATION_EXTENDED)),
 }
 SCOPE_TIER_LABELS = {
     "character": "只授权个人数据（最小权限）",
     "corporation": "授权个人 + 军团数据（推荐）",
+    "corporation_extended": "个人 + 军团 + 月矿/钱包（需要自定义 Client ID 支持）",
 }
 
-# 并集：注册应用时要勾的就是这一组
+# 默认/内置 Client ID 对应的并集。扩展档位是可选能力，不混入默认校验，
+# 否则没有扩展 scope 的用户会被误报“缺失 scope”。
 ALL_SCOPES = list(SCOPE_TIERS["corporation"])
+EXTENDED_SCOPES = list(SCOPE_TIERS["corporation_extended"])
 
 
 def scopes_for_tier(tier: str):

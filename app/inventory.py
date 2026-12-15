@@ -163,6 +163,105 @@ class IndustryData:
         return {"scope": scope, "count": len(data or [])}
 
     # ------------------------------------------------------------------
+    # 军团月矿与钱包（需要扩展只读 scope；本地以 JSON 缓存）
+    # ------------------------------------------------------------------
+    def fetch_corporation_mining(self, corporation_id: int, character_id: int,
+                                 max_observers: int = 200) -> dict:
+        """读取军团月矿提取周期、观察者及各观察者开采明细。
+
+        需要 ``esi-industry.read_corporation_mining.v1``。观察者明细逐个请求，
+        数量通常不多；最多读取 ``max_observers`` 个观察者。
+        """
+        corporation_id = int(corporation_id)
+        character_id = int(character_id)
+        base = "/corporations/%d/mining" % corporation_id
+        extractions = self.esi.get_paged(
+            base + "/extractions/", character_id=character_id) or []
+        observers = self.esi.get_paged(
+            base + "/observers/", character_id=character_id) or []
+        ledger = {}
+        errors = {}
+        selected = observers[:max(0, int(max_observers))]
+        for observer in selected:
+            observer_id = utils.as_int(observer.get("observer_id"))
+            if not observer_id:
+                continue
+            try:
+                ledger[str(observer_id)] = self.esi.get_paged(
+                    base + "/observers/%d/" % observer_id,
+                    character_id=character_id) or []
+            except Exception as exc:
+                errors[str(observer_id)] = str(exc)
+                ledger[str(observer_id)] = []
+        payload = {
+            "extractions": extractions,
+            "observers": observers,
+            "ledger": ledger,
+            "errors": errors,
+            "fetched_at": utils.now(),
+        }
+        self.store.kv_set("corp_mining:%d" % corporation_id, payload)
+        utils.log("军团 %s：%d 个提取周期、%d 个观察者%s",
+                  corporation_id, len(extractions), len(observers),
+                  ("，%d 个观察者明细失败" % len(errors)) if errors else "")
+        return {
+            "corporation_id": corporation_id,
+            "extractions": len(extractions),
+            "observers": len(observers),
+            "ledger_observers": len(ledger),
+            "errors": len(errors),
+            "data": payload,
+        }
+
+    def corporation_mining(self, corporation_id: int) -> dict:
+        """读取本地缓存的军团月矿数据。"""
+        data = self.store.kv_get("corp_mining:%d" % int(corporation_id), {}) or {}
+        return data if isinstance(data, dict) else {}
+
+    def fetch_corporation_wallet(self, corporation_id: int, character_id: int,
+                                 division: int = 1) -> dict:
+        """读取军团钱包余额与指定分区的日志/交易。
+
+        需要 ``esi-wallet.read_corporation_wallets.v1``。余额每次读取，
+        日志和交易只读取指定 ``division``（1–7），避免一次抓全部分区。
+        """
+        corporation_id = int(corporation_id)
+        character_id = int(character_id)
+        division = max(1, min(7, utils.as_int(division, 1)))
+        base = "/corporations/%d/wallets" % corporation_id
+        balances = self.esi.get_data(base + "/", character_id=character_id) or []
+        journal = self.esi.get_paged(
+            base + "/%d/journal/" % division, character_id=character_id) or []
+        transactions = self.esi.get_paged(
+            base + "/%d/transactions/" % division, character_id=character_id) or []
+        self.store.kv_set("corp_wallet_balances:%d" % corporation_id, balances)
+        payload = {
+            "division": division,
+            "journal": journal,
+            "transactions": transactions,
+            "fetched_at": utils.now(),
+        }
+        self.store.kv_set("corp_wallet:%d:%d" % (corporation_id, division), payload)
+        utils.log("军团 %s：钱包 %d 条余额，分区 %d 有 %d 条日志、%d 条交易",
+                  corporation_id, len(balances), division,
+                  len(journal), len(transactions))
+        return {
+            "corporation_id": corporation_id, "division": division,
+            "balances": len(balances), "journal": len(journal),
+            "transactions": len(transactions), "data": payload,
+        }
+
+    def corporation_wallet_balances(self, corporation_id: int) -> list:
+        data = self.store.kv_get("corp_wallet_balances:%d" % int(corporation_id), [])
+        return data if isinstance(data, list) else []
+
+    def corporation_wallet(self, corporation_id: int, division: int = 1) -> dict:
+        division = max(1, min(7, utils.as_int(division, 1)))
+        data = self.store.kv_get(
+            "corp_wallet:%d:%d" % (int(corporation_id), division), {}) or {}
+        return data if isinstance(data, dict) else {}
+
+    # ------------------------------------------------------------------
     # 库存汇总
     # ------------------------------------------------------------------
     def inventory_totals(self, scopes=None, character_id=None) -> dict:

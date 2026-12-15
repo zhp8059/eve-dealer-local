@@ -749,6 +749,25 @@ class IndustrialApp:
             row=row, column=0, sticky="w"); row += 1
         self.token_info = ttk.Label(set_tab, text="", justify="left")
         self.token_info.grid(row=row, column=0, columnspan=3, sticky="w"); row += 1
+        scope_row = ttk.Frame(set_tab)
+        scope_row.grid(row=row, column=0, columnspan=3, sticky="w", pady=(2, 6)); row += 1
+        ttk.Label(scope_row, text="登录授权档位").pack(side="left")
+        self._scope_tier_by_label = {
+            label: key for key, label in cfgmod.SCOPE_TIER_LABELS.items()
+            if key in cfgmod.SCOPE_TIERS
+        }
+        self.scope_tier_var = tk.StringVar()
+        tier = str(self.config.get("scope_tier") or "corporation")
+        self.scope_tier_var.set(cfgmod.SCOPE_TIER_LABELS.get(tier, tier))
+        self.scope_tier_box = ttk.Combobox(
+            scope_row, textvariable=self.scope_tier_var, state="readonly",
+            width=58, values=list(self._scope_tier_by_label))
+        self.scope_tier_box.pack(side="left", padx=(4, 8))
+        self.scope_tier_box.bind("<<ComboboxSelected>>",
+                                 lambda _e: self.save_scope_tier())
+        ttk.Label(scope_row, foreground="#888",
+                  text="月矿/钱包档位需用自定义 Client ID 登记额外只读 scope"
+                  ).pack(side="left")
 
         ttk.Label(set_tab, text="角色与缓存", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
@@ -1790,6 +1809,13 @@ class IndustrialApp:
         token_lines = ["密钥文件：%s（%s）"
                        % (key_path, ("存在，%d 字节" % key_size) if key_ok else "不存在"),
                        "加密后端：%s" % backend]
+        tier = str(self.config.get("scope_tier") or "corporation")
+        token_lines.append("登录授权档位：%s（%s）"
+                           % (cfgmod.SCOPE_TIER_LABELS.get(tier, tier), tier))
+        try:
+            self.scope_tier_var.set(cfgmod.SCOPE_TIER_LABELS.get(tier, tier))
+        except Exception:
+            pass
         try:
             chars = self.characters()
             if not chars:
@@ -2674,6 +2700,36 @@ class IndustrialApp:
                                          % (note, name, self.config["price_source"],
                                             self.config["market_scope"])))
         return True
+
+    def save_scope_tier(self):
+        label = self.scope_tier_var.get()
+        key = self._scope_tier_by_label.get(label)
+        if not key:
+            return
+        if key == str(self.config.get("scope_tier") or "corporation"):
+            return
+        if (key == "corporation_extended"
+                and cfgmod.client_id_source(self.config) == "builtin"):
+            if not messagebox.askyesno(
+                    "扩展授权档位",
+                    "月矿/钱包扩展 scope 需要自定义 Client ID 在 EVE 开发者门户登记。\n"
+                    "当前仍在使用内置 Client ID，它不保证支持这些额外 scope。\n"
+                    "切换后需要重新登录才会生效。是否继续？", parent=self.root):
+                current = str(self.config.get("scope_tier") or "corporation")
+                self.scope_tier_var.set(cfgmod.SCOPE_TIER_LABELS.get(current, current))
+                return
+        self.config["scope_tier"] = key
+        try:
+            cfgmod.save_config(self.config)
+            note = "授权档位已保存；重新登录后生效"
+        except Exception as exc:
+            note = "写盘失败（%s），本次运行内生效" % str(exc)[:40]
+        utils.log("登录授权档位改为：%s(%s)", label, key)
+        self.status.set(note)
+        try:
+            self.refresh_settings_view(fetch_official=False)
+        except Exception:
+            pass
 
     def open_logs(self):
         if logsetup.open_folder(cfgmod.ROOT):
