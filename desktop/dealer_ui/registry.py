@@ -11,4 +11,16 @@ MODULES = [
         "module": "desktop.dealer_ui.wealth",
         "class": "AssetWealthWindow",
     },
+    {
+        "key": "refining",
+        "label": "精炼配矿",
+        "module": "desktop.dealer_ui.refining_appraisal",
+        "class": "RefiningWindow",
+    },
+    {
+        "key": "appraisal",
+        "label": "物资估价",
+        "module": "desktop.dealer_ui.refining_appraisal",
+        "class": "AppraisalWindow",
+    },
 ]

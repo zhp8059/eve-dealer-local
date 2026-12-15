@@ -24,6 +24,15 @@
   "structure_time_bonus": 0.0,
   "structure_cost_bonus": 0.0,
 
+  "refining_facility_percent": 50.0,
+  "refining_reprocessing_level": 5,
+  "refining_efficiency_level": 5,
+  "refining_ore_level": 5,
+  "refining_scrapmetal_level": 5,
+  "refining_implant": "none",
+  "refining_use_npc_standing": false,
+  "refining_npc_standing": 0.0,
+
   "concurrency": 4,
   "compatibility_date": "2026-08-18",
   "user_agent": "eve-industry-local/0.1 (+https://developers.eveonline.com/)"

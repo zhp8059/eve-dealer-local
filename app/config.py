@@ -579,6 +579,17 @@ DEFAULT_CONFIG = {
     # 采购价来源
     "custom_prices": {},            # {"34": 5.5}  按 type_id 指定单价
 
+    # 精炼 / 物资估价
+    # 设施基础产率（已包含建筑、安等、改装件和空间站声望的综合结果）
+    "refining_facility_percent": 50.0,
+    "refining_reprocessing_level": 5,   # Reprocessing / 提炼学概论
+    "refining_efficiency_level": 5,     # Reprocessing Efficiency / 提炼效率理论
+    "refining_ore_level": 5,            # 矿石处理技术（未知矿石分组时的兜底）
+    "refining_scrapmetal_level": 5,     # Scrapmetal Processing / 碎铁处理技术
+    "refining_implant": "none",         # none / RX-801 / RX-802 / RX-804
+    "refining_use_npc_standing": False, # NPC 空间站声望修正（仅 50% 设施）
+    "refining_npc_standing": 0.0,       # 空间站所属 NPC 军团声望（0-10）
+
     # SDE
     "sde_url": SDE_ZIP_URL,
     "sde_auto_update_hours": 24,
