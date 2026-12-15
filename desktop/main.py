@@ -124,8 +124,13 @@ class IndustrialApp:
         self.root.after(100, self._pump_ui)
 
         root.title("EVE终极商人助手 · 欧服本地版")
-        icon_path = os.path.join(cfgmod.ROOT, "app.ico")
-        if os.path.isfile(icon_path):
+        icon_path = None
+        for base in (cfgmod.ROOT, getattr(cfgmod, "BUNDLE", cfgmod.ROOT)):
+            candidate = os.path.join(base, "app.ico")
+            if os.path.isfile(candidate):
+                icon_path = candidate
+                break
+        if icon_path:
             try:
                 root.iconbitmap(default=icon_path)
             except tk.TclError:

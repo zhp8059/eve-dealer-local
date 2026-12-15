@@ -10,7 +10,7 @@
 
 > 这是持续迁移中的可运行本地版：已经覆盖“欧服 SSO + 本地数据库 + 角色资产/蓝图/工业项目/市场核心查询”，并加入了资产财富、精炼配矿、物资估价、公开合同分析、忠诚点价值、行星开发、商品分析、人物档案、军团总监（含月矿/军团钱包扩展授权）和宏观经济报告，见文末“当前范围”。
 
-> **源码仓库说明**：本仓库保存源代码。`runtime/`（便携 Python）、`data/`（预置 SQLite/SDE）和 `config.json` 由 `.gitignore` 排除，不会进入 Git；如果需要直接运行，请使用包含这些文件的完整本地包，或按下面“方式二”安装 Python 和 Tkinter 后运行，并在首次启动后导入 SDE。
+> **源码仓库说明**：本仓库保存源代码。`runtime/`（便携 Python）、`data/`（预置 SQLite/SDE）和 `config.json` 由 `.gitignore` 排除，不会进入 Git；如果需要直接运行，请使用便携发布包或完整本地包，或按下面“方式三”安装 Python 和 Tkinter 后运行，并在首次启动后导入 SDE。
 >
 > 源码仓库：<https://github.com/zhp8059/eve-dealer-local>
 
@@ -20,7 +20,31 @@
 
 ## 快速开始
 
-### 方式一：使用完整本地包（推荐）
+### 方式一：便携 EXE 发布包
+
+如果拿到的是 `EVE终极商人助手_v<版本>_portable.zip`，解压后直接双击：
+
+```text
+EVE终极商人助手.exe
+```
+
+这个 EXE 是便携启动器；`runtime/`（Python + Tkinter）、`app/`、`desktop/` 与它放在同一目录。
+程序不会把运行时解压到临时目录，数据库、配置和日志都会写在这个文件夹下的 `data/`、
+`config.json`、`logs/`。首次运行需要按「设置」页导入或下载 SDE，并登录 EVE。
+发布包不包含任何个人数据或令牌。
+
+如果发布包没有附带启动器，仍可用 `启动EVE终极商人助手.bat` 或下面的方式运行。
+
+构建发布包：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Zip
+```
+
+启动器由 `tools/build_launcher.ps1` 用 .NET Framework 4.x 的 `csc.exe` 编译，
+不依赖 PyInstaller；输出在 `build\release\`。
+
+### 方式二：使用完整本地包
 
 如果你拿到的是包含 `runtime/`、`data/` 的完整本地包，双击项目根目录下的：
 
@@ -36,7 +60,7 @@
 
 从 GitHub 克隆的源码目录没有 `runtime/`，请使用下面的命令行方式运行。
 
-### 方式二：从 GitHub 源码运行
+### 方式三：从 GitHub 源码运行
 
 需要 Python 3.10 以上，并带 Tkinter：
 
@@ -323,7 +347,9 @@ python -m desktop.main
 4. 需要联网访问 EVE 官方 SSO/ESI；离线时只能使用本地数据库里已有的 SDE 和行情缓存。
 5. 登录后拉取角色数据需要对应 ESI scope；角色必须有相应权限（例如军团总监）。
 6. 令牌绑定当前 Windows 用户（DPAPI）；更换 Windows 用户或重装系统后可能需要重新登录。
-7. 从 PyInstaller 打包后的单文件/目录版并非本次 MVP 的交付内容；当前提供 Python 源码和批处理启动方式。
+7. 便携发布包采用“启动器 EXE + 同目录运行时”的形式，而不是把运行时塞进单个 EXE；
+   这样升级代码、备份数据和处理登录证书都更直接。源码仓库本身不提交 `runtime/`，
+   请使用 GitHub Release 里的便携 ZIP 或本地构建。
 
 ---
 
