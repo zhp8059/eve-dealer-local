@@ -593,6 +593,12 @@ DEFAULT_CONFIG = {
     # 合同分析
     "contract_scan_batch": 80,          # 每次点击扫描多少条候选合同的物品
 
+    # 忠诚点 / LP 商店估值
+    "lp_sales_tax": 0.015,              # 出售时的销售税（0.015 = 1.5%）
+    "lp_broker_fee": 0.01,              # 买卖时的中介费（0.01 = 1%）
+    "lp_output_price_mode": "buy",      # 原版默认：获得商品按买单估价
+    "lp_required_price_mode": "sell",   # 原版默认：所需物品按卖单估价
+
     # SDE
     "sde_url": SDE_ZIP_URL,
     "sde_auto_update_hours": 24,

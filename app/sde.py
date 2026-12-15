@@ -68,9 +68,22 @@ SQL = {
         " VALUES(?,?,?,?,?,?) ON CONFLICT(system_id) DO UPDATE SET name=excluded.name,"
         " name_en=excluded.name_en,security_status=excluded.security_status,"
         " region_id=excluded.region_id,constellation_id=excluded.constellation_id"),
-    "regions": (
-        "INSERT INTO regions(region_id,name,name_en) VALUES(?,?,?)"
-        " ON CONFLICT(region_id) DO UPDATE SET name=excluded.name,name_en=excluded.name_en"),
+  "regions": (
+  "INSERT INTO regions(region_id,name,name_en) VALUES(?,?,?)"
+  " ON CONFLICT(region_id) DO UPDATE SET name=excluded.name,name_en=excluded.name_en"),
+  "npc_factions": (
+  "INSERT INTO npc_factions(faction_id,name,name_en,corporation_id,"
+  "militia_corporation_id) VALUES(?,?,?,?,?) ON CONFLICT(faction_id) DO UPDATE SET"
+  " name=excluded.name,name_en=excluded.name_en,"
+  " corporation_id=excluded.corporation_id,"
+  " militia_corporation_id=excluded.militia_corporation_id"),
+  "npc_corporations": (
+  "INSERT INTO npc_corporations(corporation_id,name,name_en,faction_id,ticker,"
+  "lp_offer_tables,has_lp_store,deleted) VALUES(?,?,?,?,?,?,?,?)"
+  " ON CONFLICT(corporation_id) DO UPDATE SET name=excluded.name,"
+  " name_en=excluded.name_en,faction_id=excluded.faction_id,"
+  " ticker=excluded.ticker,lp_offer_tables=excluded.lp_offer_tables,"
+  " has_lp_store=excluded.has_lp_store,deleted=excluded.deleted"),
     "blueprint_activities": (
         "INSERT INTO blueprint_activities(blueprint_type_id,activity,time,max_production_limit)"
         " VALUES(?,?,?,?) ON CONFLICT(blueprint_type_id,activity) DO UPDATE SET"
@@ -112,7 +125,7 @@ TABLES = ["types", "groups", "categories", "market_groups", "meta_groups",
           "blueprint_activities", "activity_materials", "activity_products",
           "activity_skills", "type_materials", "type_bonus_attributes",
           "dogma_attributes", "industry_modifier_sources", "target_filters",
-          "solar_systems", "regions"]
+          "solar_systems", "regions", "npc_corporations", "npc_factions"]
 
 BATCH = 4000
 
@@ -455,6 +468,38 @@ class SDE:
                 rows.append((record.get("_key"), _loc(record.get("name"), langs),
                              _loc(record.get("name"), ("en",))))
             self._flush(conn, "regions", rows)
+
+            # ---------- NPC 势力 / 军团（LP 商店用） ----------
+            stage("导入 NPC 势力与军团", "npc_corporations")
+            rows = []
+            if "factions.jsonl" in names:
+                for record in self._iter(zf, "factions.jsonl", processed):
+                    rows.append((
+                        record.get("_key"),
+                        _loc(record.get("name"), langs),
+                        _loc(record.get("name"), ("en",)),
+                        record.get("corporationID"),
+                        record.get("militiaCorporationID"),
+                    ))
+            self._flush(conn, "npc_factions", rows)
+            counts["npc_factions"] = len(rows)
+
+            rows = []
+            if "npcCorporations.jsonl" in names:
+                for record in self._iter(zf, "npcCorporations.jsonl", processed):
+                    lp_tables = record.get("lpOfferTables") or []
+                    rows.append((
+                        record.get("_key"),
+                        _loc(record.get("name"), langs),
+                        _loc(record.get("name"), ("en",)),
+                        record.get("factionID"),
+                        record.get("tickerName"),
+                        utils.jdumps(lp_tables),
+                        1 if lp_tables else 0,
+                        1 if record.get("deleted") else 0,
+                    ))
+            self._flush(conn, "npc_corporations", rows)
+            counts["npc_corporations"] = len(rows)
 
             # ---------- 版本信息 ----------
             build = {}

@@ -489,6 +489,52 @@ CREATE TABLE IF NOT EXISTS contract_scan_state (
     last_scan_at    INTEGER
 );
 
+-- ---------------- NPC 军团 / 势力 / LP 商店 ----------------
+-- 从 SDE 的 factions.jsonl / npcCorporations.jsonl 懒加载或随 SDE 导入写入。
+-- lp_offer_tables 为 JSON 数组；has_lp_store=1 表示该军团有 LP 商店。
+CREATE TABLE IF NOT EXISTS npc_factions (
+    faction_id              INTEGER PRIMARY KEY,
+    name                    TEXT,
+    name_en                 TEXT,
+    corporation_id          INTEGER,
+    militia_corporation_id  INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS npc_corporations (
+    corporation_id   INTEGER PRIMARY KEY,
+    name             TEXT,
+    name_en          TEXT,
+    faction_id       INTEGER,
+    ticker           TEXT,
+    lp_offer_tables  TEXT,
+    has_lp_store     INTEGER DEFAULT 0,
+    deleted          INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_npc_corporations_faction
+    ON npc_corporations(faction_id, has_lp_store);
+
+-- ESI 公开 LP 商店报价。quantity 对蓝图报价按原版约定视为流程数。
+CREATE TABLE IF NOT EXISTS lp_offers (
+    corporation_id  INTEGER NOT NULL,
+    offer_id        INTEGER NOT NULL,
+    type_id         INTEGER,
+    quantity        INTEGER DEFAULT 0,
+    lp_cost         INTEGER DEFAULT 0,
+    isk_cost        REAL DEFAULT 0,
+    ak_cost         INTEGER DEFAULT 0,
+    required_items  TEXT,
+    fetched_at      INTEGER,
+    PRIMARY KEY (corporation_id, offer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_lp_offers_type ON lp_offers(type_id);
+
+CREATE TABLE IF NOT EXISTS lp_store_state (
+    corporation_id  INTEGER PRIMARY KEY,
+    fetched_at      INTEGER,
+    offer_count     INTEGER DEFAULT 0,
+    error           TEXT
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     k TEXT PRIMARY KEY,
     v TEXT

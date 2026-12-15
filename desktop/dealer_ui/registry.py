@@ -29,4 +29,10 @@ MODULES = [
         "module": "desktop.dealer_ui.contracts",
         "class": "ContractWindow",
     },
+    {
+        "key": "lp-store",
+        "label": "忠诚点价值",
+        "module": "desktop.dealer_ui.lp_store",
+        "class": "LPStoreWindow",
+    },
 ]
