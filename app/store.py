@@ -356,6 +356,84 @@ CREATE TABLE IF NOT EXISTS plans (
     data       TEXT
 );
 
+-- ---------------- 资产财富 / 订单 ----------------
+-- 个人市场订单（当前活动订单）。order_id 全局唯一，但为了安全仍按角色分区。
+CREATE TABLE IF NOT EXISTS character_orders (
+    character_id    INTEGER NOT NULL,
+    order_id        INTEGER NOT NULL,
+    type_id         INTEGER,
+    region_id       INTEGER,
+    location_id     INTEGER,
+    is_buy_order    INTEGER DEFAULT 0,
+    is_corporation  INTEGER DEFAULT 0,
+    price           REAL,
+    volume_total    INTEGER DEFAULT 0,
+    volume_remain   INTEGER DEFAULT 0,
+    min_volume      INTEGER DEFAULT 0,
+    issued          TEXT,
+    duration        INTEGER DEFAULT 0,
+    state           TEXT DEFAULT 'active',
+    fetched_at      INTEGER,
+    PRIMARY KEY (character_id, order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_character_orders_type
+    ON character_orders(character_id, type_id);
+
+-- 已完成/过期/撤销订单的历史。用于供销历史和有效成交估算。
+CREATE TABLE IF NOT EXISTS order_history (
+    character_id    INTEGER NOT NULL,
+    order_id        INTEGER NOT NULL,
+    type_id         INTEGER,
+    region_id       INTEGER,
+    location_id     INTEGER,
+    is_buy_order    INTEGER DEFAULT 0,
+    is_corporation  INTEGER DEFAULT 0,
+    price           REAL,
+    volume_total    INTEGER DEFAULT 0,
+    volume_remain   INTEGER DEFAULT 0,
+    min_volume      INTEGER DEFAULT 0,
+    issued          TEXT,
+    duration        INTEGER DEFAULT 0,
+    state           TEXT,
+    fetched_at      INTEGER,
+    PRIMARY KEY (character_id, order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_order_history_type
+    ON order_history(character_id, type_id);
+CREATE INDEX IF NOT EXISTS idx_order_history_issued
+    ON order_history(character_id, issued);
+
+-- 用户手工设置/估算的订单成本（按订单号关联，刷新订单不会丢）。
+CREATE TABLE IF NOT EXISTS order_costs (
+    order_id   INTEGER PRIMARY KEY,
+    cost       REAL,
+    updated_at INTEGER
+);
+
+-- 资产财富的每日快照。details 里保存分类/明细 JSON，界面可查看历史。
+CREATE TABLE IF NOT EXISTS asset_snapshots (
+    scope            TEXT NOT NULL,
+    snapshot_date    TEXT NOT NULL,
+    total_value      REAL,
+    inventory_value  REAL,
+    production_value REAL,
+    orders_value     REAL,
+    cash             REAL,
+    plex_value       REAL,
+    blueprint_value  REAL,
+    details          TEXT,
+    created_at       INTEGER,
+    PRIMARY KEY (scope, snapshot_date)
+);
+
+-- 手动设置或导入的现金。没有 wallet scope 时作为资产财富的现金来源。
+CREATE TABLE IF NOT EXISTS wallet_balances (
+    scope      TEXT PRIMARY KEY,
+    cash       REAL,
+    source     TEXT,
+    updated_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     k TEXT PRIMARY KEY,
     v TEXT
@@ -1292,6 +1370,147 @@ class Store:
     def jobs_meta(self, scope: str):
         row = self.q1("SELECT COUNT(*) n, MAX(fetched_at) ts FROM industry_jobs WHERE scope=?", (scope,))
         return {"entries": row["n"] or 0, "fetched_at": row["ts"]}
+
+    # ------------------------------------------------------------------
+    # 订单 / 订单历史
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _order_values(character_id, r):
+        return (
+            int(character_id), r.get("order_id"), r.get("type_id"), r.get("region_id"),
+            r.get("location_id"), 1 if r.get("is_buy_order") else 0,
+            1 if r.get("is_corporation") else 0, r.get("price"),
+            r.get("volume_total") or 0, r.get("volume_remain") or 0,
+            r.get("min_volume") or 0, r.get("issued"), r.get("duration") or 0,
+            r.get("state") or "active", utils.now(),
+        )
+
+    def replace_character_orders(self, character_id: int, rows) -> int:
+        """替换某角色的活动订单。保留 order_costs 中已设置的成本。"""
+        character_id = int(character_id)
+        c = self.conn()
+        c.execute("DELETE FROM character_orders WHERE character_id=?", (character_id,))
+        c.executemany(
+            "INSERT OR REPLACE INTO character_orders("
+            "character_id,order_id,type_id,region_id,location_id,is_buy_order,"
+            "is_corporation,price,volume_total,volume_remain,min_volume,issued,"
+            "duration,state,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [self._order_values(character_id, r) for r in rows])
+        c.commit()
+        return len(rows)
+
+    def replace_order_history(self, character_id: int, rows) -> int:
+        character_id = int(character_id)
+        c = self.conn()
+        c.execute("DELETE FROM order_history WHERE character_id=?", (character_id,))
+        c.executemany(
+            "INSERT OR REPLACE INTO order_history("
+            "character_id,order_id,type_id,region_id,location_id,is_buy_order,"
+            "is_corporation,price,volume_total,volume_remain,min_volume,issued,"
+            "duration,state,fetched_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [self._order_values(character_id, r) for r in rows])
+        c.commit()
+        return len(rows)
+
+    def character_orders(self, character_id: int):
+        return [dict(r) for r in self.q(
+            "SELECT o.*, c.cost AS cost FROM character_orders o"
+            " LEFT JOIN order_costs c ON c.order_id=o.order_id"
+            " WHERE o.character_id=? ORDER BY o.type_id, o.is_buy_order, o.price",
+            (int(character_id),))]
+
+    def character_order_history(self, character_id: int):
+        return [dict(r) for r in self.q(
+            "SELECT o.*, c.cost AS cost FROM order_history o"
+            " LEFT JOIN order_costs c ON c.order_id=o.order_id"
+            " WHERE o.character_id=? ORDER BY o.issued DESC, o.order_id DESC",
+            (int(character_id),))]
+
+    def orders_meta(self, character_id: int):
+        row = self.q1(
+            "SELECT COUNT(*) n, MAX(fetched_at) ts FROM character_orders"
+            " WHERE character_id=?", (int(character_id),))
+        return {"entries": row["n"] or 0, "fetched_at": row["ts"]}
+
+    def order_history_meta(self, character_id: int):
+        row = self.q1(
+            "SELECT COUNT(*) n, MAX(fetched_at) ts FROM order_history"
+            " WHERE character_id=?", (int(character_id),))
+        return {"entries": row["n"] or 0, "fetched_at": row["ts"]}
+
+    def set_order_cost(self, order_id, cost):
+        if cost is None:
+            self.x("DELETE FROM order_costs WHERE order_id=?", (int(order_id),))
+        else:
+            self.x(
+                "INSERT INTO order_costs(order_id,cost,updated_at) VALUES(?,?,?)"
+                " ON CONFLICT(order_id) DO UPDATE SET"
+                " cost=excluded.cost, updated_at=excluded.updated_at",
+                (int(order_id), float(cost), utils.now()))
+
+    def order_costs(self, order_ids):
+        ids = [int(i) for i in order_ids if i]
+        if not ids:
+            return {}
+        marks = ",".join("?" for _ in ids)
+        return {r["order_id"]: r["cost"] for r in self.q(
+            "SELECT order_id, cost FROM order_costs WHERE order_id IN (%s)" % marks, ids)}
+
+    # ------------------------------------------------------------------
+    # 资产快照 / 现金
+    # ------------------------------------------------------------------
+    def save_asset_snapshot(self, scope: str, snapshot_date: str, totals: dict,
+                            details=None) -> None:
+        self.x(
+            "INSERT INTO asset_snapshots("
+            "scope,snapshot_date,total_value,inventory_value,production_value,"
+            "orders_value,cash,plex_value,blueprint_value,details,created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(scope,snapshot_date) DO UPDATE SET"
+            " total_value=excluded.total_value,"
+            " inventory_value=excluded.inventory_value,"
+            " production_value=excluded.production_value,"
+            " orders_value=excluded.orders_value,"
+            " cash=excluded.cash,"
+            " plex_value=excluded.plex_value,"
+            " blueprint_value=excluded.blueprint_value,"
+            " details=excluded.details,"
+            " created_at=excluded.created_at",
+            (scope, snapshot_date,
+             totals.get("total_value") or 0.0,
+             totals.get("inventory_value") or 0.0,
+             totals.get("production_value") or 0.0,
+             totals.get("orders_value") or 0.0,
+             totals.get("cash") or 0.0,
+             totals.get("plex_value") or 0.0,
+             totals.get("blueprint_value") or 0.0,
+             utils.jdumps(details or {}), utils.now()))
+
+    def asset_snapshots(self, scope: str):
+        out = []
+        for row in self.q(
+                "SELECT * FROM asset_snapshots WHERE scope=?"
+                " ORDER BY snapshot_date", (scope,)):
+            item = dict(row)
+            item["details"] = utils.jloads(item.get("details"), {})
+            out.append(item)
+        return out
+
+    def delete_asset_snapshot(self, scope: str, snapshot_date: str) -> int:
+        return self.x(
+            "DELETE FROM asset_snapshots WHERE scope=? AND snapshot_date=?",
+            (scope, str(snapshot_date)))
+
+    def set_wallet_balance(self, scope: str, cash, source: str = "manual") -> None:
+        self.x(
+            "INSERT INTO wallet_balances(scope,cash,source,updated_at) VALUES(?,?,?,?)"
+            " ON CONFLICT(scope) DO UPDATE SET"
+            " cash=excluded.cash, source=excluded.source, updated_at=excluded.updated_at",
+            (scope, float(cash), source, utils.now()))
+
+    def wallet_balance(self, scope: str):
+        row = self.q1("SELECT * FROM wallet_balances WHERE scope=?", (scope,))
+        return dict(row) if row else None
 
     def clear_scope(self, scope: str) -> None:
         c = self.conn()

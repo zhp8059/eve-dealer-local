@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import os
 import json
 import queue
@@ -114,6 +115,7 @@ class IndustrialApp:
         self.icons = IconCache(os.path.join(cfgmod.DATA_DIR, "icons"))
         self._nodes_done = {}                             # 已展开过的分组
         self._icon_refs = []                              # 防止 PhotoImage 被回收
+        self._module_windows = {}
         # tkinter 不是线程安全的：工作线程只往队列里投回调，主线程定时取出执行
         self._uiq = queue.Queue()
         self._icon_pending = {}          # size -> 待后台补齐的图标 id
@@ -141,7 +143,11 @@ class IndustrialApp:
         bar.pack(side="top", fill="x")
         ttk.Label(bar, text="EVE终极商人助手", font=("Microsoft YaHei UI", 12, "bold")).pack(side="left")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
-        # 视图切换统一放在下面的标签页行（这里原来重复了一遍，用户要求合并）
+        self.module_btn = ttk.Menubutton(bar, text="功能模块")
+        self.module_menu = tk.Menu(self.module_btn, tearoff=0)
+        self.module_btn.configure(menu=self.module_menu)
+        self._build_module_menu()
+        self.module_btn.pack(side="left", padx=(0, 8))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
         self.char_var = tk.StringVar(value="（未登录）")
         self.char_box = ttk.Combobox(bar, textvariable=self.char_var, width=20, state="readonly")
@@ -154,6 +160,52 @@ class IndustrialApp:
         self.version_label.pack(side="right")
         from app import __version__
         self.version_label.configure(text="v" + __version__)
+
+    def _build_module_menu(self):
+        """把已实现的商人功能窗口挂到工具栏的「功能模块」菜单上。"""
+        try:
+            from desktop.dealer_ui.registry import MODULES
+        except Exception as exc:
+            self.module_menu.add_command(label="模块加载失败：%s" % exc, state="disabled")
+            return
+        if not MODULES:
+            self.module_menu.add_command(label="（暂无已实现模块）", state="disabled")
+            return
+        for entry in MODULES:
+            self.module_menu.add_command(
+                label=entry.get("label") or entry.get("key"),
+                command=lambda key=entry.get("key"): self.open_module(key))
+
+    def open_module(self, key):
+        """打开/激活一个功能模块窗口。"""
+        try:
+            from desktop.dealer_ui.registry import MODULES
+            entry = next((m for m in MODULES if m.get("key") == key), None)
+        except Exception as exc:
+            messagebox.showerror("打开模块失败", str(exc))
+            return
+        if not entry:
+            messagebox.showinfo("模块", "找不到模块：%s" % key)
+            return
+        win = self._module_windows.get(key)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.deiconify()
+                    win.lift()
+                    win.focus_set()
+                    return
+            except tk.TclError:
+                pass
+        try:
+            mod = importlib.import_module(entry["module"])
+            cls = getattr(mod, entry["class"])
+            win = cls(self.root, self.core, self.config,
+                      initial_character_id=self.current_character_id())
+        except Exception as exc:
+            messagebox.showerror("打开模块失败", str(exc))
+            return
+        self._module_windows[key] = win
 
     def _build_body(self):
         body = ttk.Panedwindow(self.root, orient="horizontal")
