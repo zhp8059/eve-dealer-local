@@ -59,4 +59,10 @@ MODULES = [
         "module": "desktop.dealer_ui.corp_director",
         "class": "CorpDirectorWindow",
     },
+    {
+        "key": "macro-economy",
+        "label": "宏观经济",
+        "module": "desktop.dealer_ui.macro",
+        "class": "MacroWindow",
+    },
 ]
