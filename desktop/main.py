@@ -637,9 +637,11 @@ class IndustrialApp(Navigation):
         self.plan_depth = tk.StringVar(value="3")
         ttk.Entry(pbar, textvariable=self.plan_depth, width=5).pack(side="left", padx=(2, 0))
         self._plan_serial=0
+        self.batch_plan=None
         self.plan_instance=None
         inst=ttk.Frame(plan_tab)
         inst.pack(fill="x")
+        ttk.Button(inst,text="加入批量采购",command=self.add_batch).pack(side="right")
         ttk.Button(inst,text="选择实物蓝图",command=lambda:self.go("instances")).pack(side="left")
         ttk.Button(inst,text="解除指定",command=self.clear_instance).pack(side="left")
         self.instance_label=ttk.Label(inst,text="未指定实物")
@@ -1585,6 +1587,10 @@ class IndustrialApp(Navigation):
         self._calc_generation = getattr(self, "_calc_generation", 0)+1
         if hasattr(self,"plan_instance"):
             self.clear_instance()
+        if "batch" in getattr(self,"_module_panels",{}):
+            panel=self._module_panels.pop("batch")
+            panel.destroy()
+            if self.route=="batch":self.go("生产规划")
         self.load_data_views()
 
     def login_flow(self):
@@ -2256,6 +2262,7 @@ class IndustrialApp(Navigation):
         return (getattr(self, "_plan_targets", {}) or {}).get(label)
 
     def clear_instance(self):
+        self.batch_plan=None
         self._plan_serial+=1
         self.plan_instance=None
         self.instance_label.configure(text="未指定实物")
@@ -2263,6 +2270,7 @@ class IndustrialApp(Navigation):
         self.plan_summary.configure(text="")
 
     def build_plan(self,sync=False):
+        self.batch_plan=None
         self._plan_serial+=1
         serial=self._plan_serial
         self.plan_tree.delete(*self.plan_tree.get_children())
@@ -2301,13 +2309,28 @@ class IndustrialApp(Navigation):
             self.plan_summary.configure(text="生成计划失败：%s"%exc)
             return
 
+        instance=self.plan_instance
         def compute():
             ctx=self._context_for(bp,payload=payload)
-            return planner.multi_level(
-                self.store, root_blueprint_type_id=int(bp), runs=runs, me=me, te=te,
-                max_depth=depth,config=self.config,prices=ctx["prices"],market=ctx["market"],
-                bonuses=ctx["bonuses"],inventory=ctx["inventory"],skill_levels=ctx["skill_levels"],
-                cost_index=ctx["cost_index"],blueprint_levels=levels)
+            def expand(stock):
+                return planner.multi_level(
+                    self.store, root_blueprint_type_id=int(bp), runs=runs, me=me, te=te,
+                    max_depth=depth,config=self.config,prices=ctx["prices"],market=ctx["market"],
+                    bonuses=ctx["bonuses"],inventory=stock,skill_levels=ctx["skill_levels"],
+                    cost_index=ctx["cost_index"],blueprint_levels=levels)
+            preview=expand({})
+            ids={r["type_id"] for r in preview.get("base_materials",[])}
+            for job in preview.get("jobs",[]):
+                ids.update(m["type_id"] for m in job["materials"])
+            if ids:
+                ctx["prices"].update(self.core.market.price_rows(list(ids)))
+                ctx["market"].update(self.store.get_market_stats(list(ids),int(self.config.get("region_id") or 10000002)))
+            plan=expand(dict(ctx["inventory"] or {}))
+            if plan.get("ok"):
+                gross=expand({}) if ctx["inventory"] else dict(plan)
+                gross["instance"]=instance
+                plan["batch"]=gross
+            return plan
         if sync:
             self.render_plan(compute(),name)
             return
@@ -2327,7 +2350,15 @@ class IndustrialApp(Navigation):
                 self._ui(lambda:finish(result,None))
         threading.Thread(target=work,daemon=True).start()
 
+    def add_batch(self):
+        if not self.batch_plan:
+            self.plan_summary.configure(text="请先生成生产计划")
+            return
+        self.go("batch")
+        self._module_panels["batch"].add(self.batch_plan)
+
     def render_plan(self, plan, name):
+        self.batch_plan=plan.get("batch")
         if not plan.get("ok"):
             self.plan_summary.configure(text="这个蓝图没有可用的生产计划")
             self.plan_tree.delete(*self.plan_tree.get_children())
@@ -2338,15 +2369,15 @@ class IndustrialApp(Navigation):
             self.plan_summary.configure(text="生成购物清单失败：%s" % exc)
             return
         totals = plan.get("totals") or {}
-        self.plan_summary.configure(text=(
-            "计划：%s × %s　总成本 %s　采购成本 %s　自产/库存抵扣 %s\n%s"
-            % (name, plan.get("runs"),
-               "{:,.0f}".format(float(totals.get("total_cost") or 0)),
-               "{:,.0f}".format(float(shopping.get("total_cost") or 0)),
-               "{:,.0f}".format(float(totals.get("total_cost") or 0)
-                                - float(shopping.get("total_cost") or 0)),
-               "　".join((plan.get("notes") or [])[:2])[:120])))
         rows = shopping.get("rows") or shopping.get("items") or []
+        missing=sum(1 for row in rows if not row.get("unit_price"))
+        if missing:
+            summary=f"{missing} 项材料缺价，请更新报价后再核算"
+        else:
+            summary=(f'材料 {totals["material_cost"]:,.0f}    工单 {totals["job_cost"]:,.0f}    '
+                     f'需采购 {shopping["total_cost"]:,.0f}    现金需求 {shopping["total_cost"]+totals["job_cost"]:,.0f}')
+        self.plan_summary.configure(text=f'计划：{name} × {plan["runs"]}    {summary}\n'
+                                         + "　".join((plan.get("notes") or [])[:2])[:120])
         self.plan_tree.delete(*self.plan_tree.get_children())
         for i, r in enumerate(rows):
             need = r.get("needed")
