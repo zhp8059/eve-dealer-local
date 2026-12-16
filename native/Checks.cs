@@ -18,6 +18,19 @@ internal static class Checks
         app.Dispatcher.InvokeAsync(async () => {
             try
             {
+                using var rsa=System.Security.Cryptography.RSA.Create(2048);
+                var key=new Microsoft.IdentityModel.Tokens.RsaSecurityKey(rsa){KeyId="local-test"};
+                var jwt=new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(
+                    new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor{
+                        Issuer="https://login.eveonline.com/",Audiences={"test","EVE Online"},
+                        Claims=new Dictionary<string,object>{{"sub","CHARACTER:EVE:42"},{"name","Test"},{"scp",new[]{"scope-a","scope-b"}}},
+                        SigningCredentials=new(key,Microsoft.IdentityModel.Tokens.SecurityAlgorithms.RsaSha256)
+                    });
+                var identity=await Login.Verify(jwt,"test",[key]);
+                Require(identity.Id==42 && identity.Scopes.Length==2,"identity");
+                bool rejected=false;
+                try{await Login.Verify(jwt,"other",[key]);}catch(InvalidOperationException){rejected=true;}
+                Require(rejected,"audience");
                 var item = new Item(34,"三钛合金","Tritanium","矿物",1);
                 var p = new Limits(100,5,0,0,0);
                 var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
