@@ -71,7 +71,7 @@ def setup(root: str) -> dict:
         info["version"] = "?"
 
     utils.log("=" * 60)
-    utils.log("EVE终极商人助手 启动  v%s", info["version"])
+    utils.log("EVE工具集 启动  v%s", info["version"])
     utils.log("  打包运行: %s", info["frozen"])
     utils.log("  程序路径: %s", info["executable"])
     utils.log("  Python %s / Tk %s / %s", info["python"], info["tk"], info["platform"])

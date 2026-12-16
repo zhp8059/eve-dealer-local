@@ -19,7 +19,7 @@ class CorpDirectorWindow(DealerWindow):
     MINING_SCOPES = (MINING_SCOPE, WALLET_SCOPE)
 
     def __init__(self, parent, core, config: dict, initial_character_id=None):
-        super().__init__(parent, core, config, "军团总监 · EVE终极商人助手",
+        super().__init__(parent, core, config, "军团总监 · EVE工具集",
                          initial_character_id=initial_character_id, geometry="1400x880")
         self._corp_options = []
         self._corp_by_label = {}

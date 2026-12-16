@@ -90,7 +90,7 @@ def _fmt_value(value, fmt):
 
 class ProductAnalysisWindow(DealerWindow):
     def __init__(self, parent, core, config: dict, initial_character_id=None):
-        super().__init__(parent, core, config, "商品分析 · EVE终极商人助手",
+        super().__init__(parent, core, config, "商品分析 · EVE工具集",
                          initial_character_id=initial_character_id, geometry="1400x880")
         self.analyzer = None
         self._rows = []

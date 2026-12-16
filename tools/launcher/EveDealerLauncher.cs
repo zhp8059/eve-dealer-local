@@ -1,4 +1,4 @@
-﻿// EVE终极商人助手 · 便携版启动器
+﻿// EVE工具集 · 便携版启动器
 //
 // 这个 EXE 只是便携包的外壳：它找到同目录的 runtime\pythonw.exe，
 // 以 EXE 所在目录为工作目录启动 `-m desktop.main`。
@@ -32,7 +32,7 @@ namespace EveDealerLauncher
                 MessageBox.Show(
                     "没有找到便携运行时：\n" + python +
                     "\n\n请确认 runtime 文件夹与启动器在同一个目录，且没有被安全软件隔离。",
-                    "EVE终极商人助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "EVE工具集", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
             if (!File.Exists(entry))
@@ -40,7 +40,7 @@ namespace EveDealerLauncher
                 MessageBox.Show(
                     "没有找到程序入口：\n" + entry +
                     "\n\n请重新解压完整便携包，不要单独移动这个 EXE。",
-                    "EVE终极商人助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "EVE工具集", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
 
@@ -68,7 +68,7 @@ namespace EveDealerLauncher
                 MessageBox.Show(
                     "启动失败：\n" + ex.Message +
                     "\n\n可以尝试直接运行：runtime\\pythonw.exe -m desktop.main",
-                    "EVE终极商人助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "EVE工具集", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 2;
             }
         }

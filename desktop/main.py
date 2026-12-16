@@ -1,4 +1,4 @@
-"""EVE终极商人助手 · 欧服本地版（tkinter）。
+"""EVE工具集 · 欧服本地版（tkinter）。
 
 设计要点（与网页版的区别）：
 
@@ -31,7 +31,7 @@ import traceback
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-ABOUT_TEXT = """EVE终极商人助手 · 欧服本地版
+ABOUT_TEXT = """EVE工具集 · 欧服本地版
 
 本地桌面程序（tkinter），不再需要常驻的本地网页服务：
 计算、研究模拟、市场浏览全部在本进程内完成；首次登录仍需浏览器完成 EVE SSO。
@@ -114,6 +114,15 @@ PRICE_SOURCE_CHOICES = (
 PRICE_SOURCE_LABEL_BY_CODE = dict((code, label) for code, label in PRICE_SOURCE_CHOICES)
 PRICE_SOURCE_CODE_BY_LABEL = dict((label, code) for code, label in PRICE_SOURCE_CHOICES)
 
+MODULE_GROUPS = (
+    ("资产与交易", ("asset-wealth", "product-analysis", "contracts",
+                    "lp-store", "refining", "appraisal")),
+    ("工业与规划", ("blueprint-library", "macro-economy",
+                    "custom-prices", "planets")),
+    ("角色与军团", ("character-profile", "corp-director")),
+    ("帮助", ("secretary",)),
+)
+
 
 class IndustrialApp:
     """主窗口：左侧市场分组树 + 右侧物品列表（与游戏一致的浏览方式）。"""
@@ -123,20 +132,24 @@ class IndustrialApp:
         self.config = config
         # 复用内核的 App（含 Store / MarketData / ESI / SSO / 上下文构造），不再自己拼装
         self.core = core or Core(config)
-        # 功能模块窗口由 root 打开；需要访问主窗口当前角色/研究选项时用这个引用。
+        # 功能模块嵌入主窗口；需要访问主窗口当前角色/研究选项时用这个引用。
         self.core._main_window = self
         self.store = self.core.store
         self.market = self.core.market
         self.icons = IconCache(os.path.join(cfgmod.DATA_DIR, "icons"))
         self._nodes_done = {}                             # 已展开过的分组
         self._icon_refs = []                              # 防止 PhotoImage 被回收
-        self._module_windows = {}
+        self._module_panels = {}
+        self._module_selecting = False
+        self._current_module = None
+        self._progress_seq = 0
+        self._progress_jobs = []
         # tkinter 不是线程安全的：工作线程只往队列里投回调，主线程定时取出执行
         self._uiq = queue.Queue()
         self._icon_pending = {}          # size -> 待后台补齐的图标 id
         self.root.after(100, self._pump_ui)
 
-        root.title("EVE终极商人助手 · 欧服本地版")
+        root.title("EVE工具集")
         icon_path = None
         for base in (cfgmod.ROOT, getattr(cfgmod, "BUNDLE", cfgmod.ROOT)):
             candidate = os.path.join(base, "app.ico")
@@ -161,7 +174,7 @@ class IndustrialApp:
     def _build_toolbar(self):
         bar = ttk.Frame(self.root, padding=(8, 6))
         bar.pack(side="top", fill="x")
-        ttk.Label(bar, text="EVE终极商人助手", font=("Microsoft YaHei UI", 12, "bold")).pack(side="left")
+        ttk.Label(bar, text="EVE工具集", font=("Microsoft YaHei UI", 12, "bold")).pack(side="left")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
         self.module_btn = ttk.Menubutton(bar, text="功能模块")
         self.module_menu = tk.Menu(self.module_btn, tearoff=0)
@@ -178,11 +191,16 @@ class IndustrialApp:
         ttk.Button(bar, text="刷新数据", command=self.refresh_data).pack(side="left")
         self.version_label = ttk.Label(bar, text="", foreground="#666")
         self.version_label.pack(side="right")
+        # 顶部共享进度条：所有 ESI 拉取、数据刷新和扫描共用这一条
+        self.toolbar_progress = ttk.Progressbar(
+            bar, mode="determinate", maximum=100, value=0, length=220)
+        self.toolbar_progress.pack(side="right", padx=(0, 12))
+        self.busy_bar = self.toolbar_progress
         from app import __version__
         self.version_label.configure(text="v" + __version__)
 
     def _build_module_menu(self):
-        """把已实现的商人功能窗口挂到工具栏的「功能模块」菜单上。"""
+        """把已实现的商人功能模块挂到工具栏的「功能模块」菜单上。"""
         try:
             from desktop.dealer_ui.registry import MODULES
         except Exception as exc:
@@ -197,7 +215,7 @@ class IndustrialApp:
                 command=lambda key=entry.get("key"): self.open_module(key))
 
     def open_module(self, key):
-        """打开/激活一个功能模块窗口。"""
+        """在主窗口的功能模块页显示一个模块（不弹出独立窗口）。"""
         try:
             from desktop.dealer_ui.registry import MODULES
             entry = next((m for m in MODULES if m.get("key") == key), None)
@@ -207,25 +225,143 @@ class IndustrialApp:
         if not entry:
             messagebox.showinfo("模块", "找不到模块：%s" % key)
             return
-        win = self._module_windows.get(key)
-        if win is not None:
-            try:
-                if win.winfo_exists():
-                    win.deiconify()
-                    win.lift()
-                    win.focus_set()
-                    return
-            except tk.TclError:
-                pass
         try:
-            mod = importlib.import_module(entry["module"])
-            cls = getattr(mod, entry["class"])
-            win = cls(self.root, self.core, self.config,
-                      initial_character_id=self.current_character_id())
+            if not hasattr(self, "module_tab"):
+                self._build_module_tab()
+            self.notebook.select(self.module_tab)
+            self._show_module(key)
+            self._select_module_tree(key)
+        except Exception as exc:
+            messagebox.showerror("打开模块失败", str(exc))
+
+    def _build_module_tab(self):
+        """功能模块页：左侧模块导航，右侧在当前窗口内显示模块。"""
+        tab = ttk.Frame(self.notebook)
+        self.module_tab = tab
+        self.notebook.add(tab, text="功能模块")
+        paned = ttk.Panedwindow(tab, orient="horizontal")
+        paned.pack(fill="both", expand=True)
+        nav = ttk.Frame(paned, padding=(4, 4, 4, 4), width=180)
+        content = ttk.Frame(paned)
+        paned.add(nav, weight=1)
+        paned.add(content, weight=5)
+        ttk.Label(nav, text="功能模块",
+                  font=("Microsoft YaHei UI", 10, "bold")).pack(
+            anchor="w", padx=4, pady=(2, 4))
+        ttk.Label(nav, text="模块在主窗口内打开", foreground="#888").pack(
+            anchor="w", padx=4, pady=(0, 4))
+        nav_body = ttk.Frame(nav)
+        nav_body.pack(fill="both", expand=True)
+        self.module_tree = ttk.Treeview(nav_body, show="tree", selectmode="browse")
+        self.module_tree.column("#0", width=170, anchor="w")
+        yv = ttk.Scrollbar(nav_body, orient="vertical", command=self.module_tree.yview)
+        self.module_tree.configure(yscrollcommand=yv.set)
+        self.module_tree.pack(side="left", fill="both", expand=True)
+        yv.pack(side="right", fill="y")
+        self.module_tree.bind("<<TreeviewSelect>>", self._on_module_tree_select)
+        self.module_content = content
+        self._module_panels = {}
+        self._module_keys_by_iid = {}
+        self._module_selecting = False
+        self._current_module = None
+        self.module_placeholder = ttk.Label(
+            content, text="请从左侧选择一个功能模块",
+            foreground="#777", anchor="center", justify="center")
+        self.module_placeholder.pack(fill="both", expand=True)
+        try:
+            from desktop.dealer_ui.registry import MODULES
+        except Exception as exc:
+            self.module_tree.insert("", "end", text="模块加载失败：%s" % exc)
+            return
+        by_key = {entry.get("key"): entry for entry in MODULES}
+        used = set()
+        for index, (group, keys) in enumerate(MODULE_GROUPS):
+            present = [by_key[key] for key in keys if key in by_key]
+            if not present:
+                continue
+            group_iid = "grp:%d" % index
+            self.module_tree.insert("", "end", iid=group_iid, text=group, open=True)
+            for entry in present:
+                key = entry.get("key")
+                iid = "mod:%s" % key
+                self._module_keys_by_iid[iid] = key
+                self.module_tree.insert(
+                    group_iid, "end", iid=iid,
+                    text=entry.get("label") or key)
+                used.add(key)
+        remaining = [entry for entry in MODULES if entry.get("key") not in used]
+        if remaining:
+            group_iid = "grp:other"
+            self.module_tree.insert("", "end", iid=group_iid, text="其他", open=True)
+            for entry in remaining:
+                key = entry.get("key")
+                iid = "mod:%s" % key
+                self._module_keys_by_iid[iid] = key
+                self.module_tree.insert(
+                    group_iid, "end", iid=iid,
+                    text=entry.get("label") or key)
+
+    def _select_module_tree(self, key):
+        if not hasattr(self, "module_tree"):
+            return
+        iid = "mod:%s" % key
+        if not self.module_tree.exists(iid):
+            return
+        self._module_selecting = True
+        try:
+            self.module_tree.selection_set(iid)
+            self.module_tree.focus(iid)
+            self.module_tree.see(iid)
+        except tk.TclError:
+            pass
+        finally:
+            self._module_selecting = False
+
+    def _on_module_tree_select(self, _event=None):
+        if getattr(self, "_module_selecting", False):
+            return
+        selected = self.module_tree.selection()
+        if not selected:
+            return
+        key = self._module_keys_by_iid.get(selected[0])
+        if not key:
+            return
+        try:
+            self._show_module(key)
+        except Exception as exc:
+            messagebox.showerror("打开模块失败", str(exc))
+
+    def _show_module(self, key):
+        try:
+            from desktop.dealer_ui.registry import MODULES
+            entry = next((m for m in MODULES if m.get("key") == key), None)
         except Exception as exc:
             messagebox.showerror("打开模块失败", str(exc))
             return
-        self._module_windows[key] = win
+        if not entry:
+            messagebox.showinfo("模块", "找不到模块：%s" % key)
+            return
+        panel = self._module_panels.get(key)
+        if panel is None or not panel.winfo_exists():
+            mod = importlib.import_module(entry["module"])
+            cls = getattr(mod, entry["class"])
+            panel = cls(self.module_content, self.core, self.config,
+                        initial_character_id=self.current_character_id())
+            self._module_panels[key] = panel
+        for other_key, other in self._module_panels.items():
+            if other_key == key:
+                continue
+            try:
+                other.pack_forget()
+            except tk.TclError:
+                pass
+        try:
+            self.module_placeholder.pack_forget()
+        except tk.TclError:
+            pass
+        panel.pack(fill="both", expand=True)
+        self._current_module = key
+        self.status.set("功能模块：%s" % (entry.get("label") or key))
 
     def _build_body(self):
         body = ttk.Panedwindow(self.root, orient="horizontal")
@@ -262,6 +398,8 @@ class IndustrialApp:
             style = ttk.Style(self.root)
             style.configure("TNotebook.Tab", padding=(16, 9),
                             font=("Microsoft YaHei UI", 10))
+            # 物品列表用 32px 图标；默认 20px 行高会让图标和文字上下错位
+            style.configure("Treeview", rowheight=36)
         except Exception:
             pass
         self.notebook = ttk.Notebook(right)
@@ -866,6 +1004,7 @@ class IndustrialApp:
         self.log_info.grid(row=row, column=0, columnspan=3, sticky="w"); row += 1
         ttk.Button(set_tab, text="打开日志文件夹（出问题请把这个目录发我）",
                    command=self.open_logs).grid(row=row, column=0, sticky="w", pady=(2, 12))
+        self._build_module_tab()
         self.notebook.add(set_tab, text="设置")
         # 「关于」不再单独占标签页，并入「设置」页底部（用户要求）
         row += 1
@@ -888,9 +1027,6 @@ class IndustrialApp:
         bar = ttk.Frame(self.root, padding=(8, 3))
         bar.pack(side="bottom", fill="x")
         ttk.Label(bar, textvariable=self.status, foreground="#555").pack(side="left")
-        # 进度条：长任务（ESI 刷新 / SDE 导入 / 扫描）期间以不确定模式转起来
-        self.busy_bar = ttk.Progressbar(bar, mode="indeterminate", length=160)
-        self.busy_bar.pack(side="left", padx=8)
         self.db_label = ttk.Label(bar, text="", foreground="#888")
         self.db_label.pack(side="right")
         ok, msg = self.store.integrity
@@ -975,7 +1111,7 @@ class IndustrialApp:
         # 用户点左侧分组是来找物品的：右侧必须立刻切到「物品」标签。
         # 之前停留在「蓝图计算/研究模拟」时，物品其实已经填好但被隐藏，
         # 看起来就像「点开分组后没有物品」。
-        self.notebook.select(0)
+        self._select_tab("物品")
 
     def _item_search_rows(self, query: str, limit: int = 300):
         """搜索物品并补上「蓝图原本」信息（与 market_group_detail 的字段对齐）。"""
@@ -1023,7 +1159,7 @@ class IndustrialApp:
         else:
             self.title_label.configure(text="搜索「%s」· 没有找到物品" % query)
         self.fill_items(rows)
-        self.notebook.select(0)
+        self._select_tab("物品")
         self.status.set("搜索「%s」：%d 个物品" % (query, len(rows)))
 
     def clear_item_search(self, _event=None):
@@ -1308,7 +1444,7 @@ class IndustrialApp:
             self.res_rows.insert("", "end", iid="rf%d" % i, text=" " + label,
                                  values=(me.get("total_text") or mins(me.get("total_seconds")),
                                          te.get("total_text") or mins(te.get("total_seconds"))))
-        self.notebook.select(2)
+        self._select_tab("研究模拟")
         self.status.set("研究模拟完成：%d 种设施方案" % len(result.get("facilities") or []))
 
     # ------------------------------------------------------------------
@@ -1361,20 +1497,79 @@ class IndustrialApp:
         """
         self._uiq.put(fn)
 
-    def start_busy(self, text=""):
-        """开始显示"忙"：进度条转起来（不确定模式），状态栏给文案。"""
+    def _progress_apply(self):
+        bar = getattr(self, "busy_bar", None)
+        if bar is None:
+            return
         try:
-            self.busy_bar.start(60)
+            if not self._progress_jobs:
+                bar.stop()
+                bar.configure(mode="determinate", maximum=100, value=0)
+                return
+            job = self._progress_jobs[-1]
+            maximum = job.get("maximum")
+            if maximum in (None, ""):
+                bar.configure(mode="indeterminate")
+                bar.start(60)
+            else:
+                bar.stop()
+                max_value = max(1.0, float(maximum))
+                value = max(0.0, min(float(job.get("value") or 0), max_value))
+                bar.configure(mode="determinate", maximum=max_value, value=value)
         except Exception:
             pass
+
+    def _progress_find(self, token):
+        for job in self._progress_jobs:
+            if job.get("token") == token:
+                return job
+        return None
+
+    def start_busy(self, text="", maximum=None, value=0):
+        """开始一个共享顶栏进度任务；返回 token，finish 时传回 token。
+
+        ``maximum=None`` 显示不确定进度（转动）；给定 maximum 则显示确定进度。
+        多个任务重叠时显示最近启动的任务，结束后自动回到上一个。
+        """
+        self._progress_seq += 1
+        token = self._progress_seq
+        job = {"token": token, "text": text or "", "maximum": maximum,
+               "value": value}
+        self._progress_jobs.append(job)
+        self._progress_apply()
         if text:
             self.status.set(text)
+        return token
 
-    def stop_busy(self, text=None):
-        try:
-            self.busy_bar.stop()
-        except Exception:
-            pass
+    def set_progress(self, token=None, done=None, total=None, text=None):
+        """更新指定 token 的进度；不传 token 时更新最近启动的任务。"""
+        job = self._progress_find(token) if token is not None else (
+            self._progress_jobs[-1] if self._progress_jobs else None)
+        if job is None:
+            return
+        if total is not None:
+            job["maximum"] = max(1, utils.as_int(total, 1))
+            if done is not None:
+                job["value"] = utils.as_int(done)
+        elif done is not None:
+            job["value"] = utils.as_int(done)
+        if text:
+            job["text"] = text
+            try:
+                self.status.set(text)
+            except Exception:
+                pass
+        if self._progress_jobs and job is self._progress_jobs[-1]:
+            self._progress_apply()
+
+    def stop_busy(self, text=None, token=None):
+        """结束一个共享进度任务。"""
+        if token is not None:
+            self._progress_jobs = [
+                job for job in self._progress_jobs if job.get("token") != token]
+        elif self._progress_jobs:
+            self._progress_jobs.pop()
+        self._progress_apply()
         if text is not None:
             self.status.set(text)
 
@@ -1527,12 +1722,17 @@ class IndustrialApp:
         if not cid:
             messagebox.showinfo("未登录", "请先点「登录 EVE」。")
             return
-        self.start_busy("正在从 ESI 拉取（工业项目 / 蓝图 / 库存）…")
+        token = self.start_busy("正在从 ESI 拉取（工业项目 / 蓝图 / 库存）…")
+
+        def progress(done, total, name):
+            self._ui(lambda d=done, t=total, n=name:
+                     self.set_progress(token, d, t, "正在拉取：%s（%d/%d）" % (n, d, t)))
 
         def work():
             try:
                 result = self.core.data.refresh_all(cid, include_corporation=True,
-                                                    include_assets=True)
+                                                    include_assets=True,
+                                                    progress=progress)
                 steps = (result or {}).get("steps") or []
                 failed = [s for s in steps if not s.get("ok")]
                 msg = ("拉取完成：%d 步" % len(steps)) if not failed else \
@@ -1541,7 +1741,7 @@ class IndustrialApp:
                           str(s.get("message") or s.get("error"))[:40]) for s in failed[:3])))
             except Exception as exc:
                 msg = "拉取失败：%s" % exc
-            self._ui(lambda: (self.stop_busy(msg), self.load_data_views()))
+            self._ui(lambda: (self.stop_busy(msg, token=token), self.load_data_views()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1944,7 +2144,7 @@ class IndustrialApp:
         if self.core.sde.busy():
             messagebox.showinfo("正在进行", "已有一个 SDE 任务在跑，请等它结束或点「取消」。")
             return
-        self.start_busy("正在下载并导入 SDE…")
+        token = self.start_busy("正在下载并导入 SDE…")
         self.sde_bar.configure(value=0)
 
         def work():
@@ -1954,7 +2154,7 @@ class IndustrialApp:
                                        or result.get("imported") or "已更新")
             except Exception as exc:
                 msg = "SDE 失败：%s" % exc
-            self._ui(lambda: (self.stop_busy(msg), self.refresh_after_sde()))
+            self._ui(lambda: (self.stop_busy(msg, token=token), self.refresh_after_sde()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1983,7 +2183,7 @@ class IndustrialApp:
         if self.core.sde.busy():
             messagebox.showinfo("正在进行", "已有一个 SDE 任务在跑，请等它结束。")
             return
-        self.start_busy("正在从本地 SDE 包导入…")
+        token = self.start_busy("正在从本地 SDE 包导入…")
 
         def work():
             try:
@@ -1994,7 +2194,7 @@ class IndustrialApp:
                     (build or {}).get("elapsed") or result.get("elapsed") or "?")
             except Exception as exc:
                 msg = "SDE 导入失败：%s" % str(exc)[:100]
-            self._ui(lambda: (self.stop_busy(msg), self.refresh_after_sde()))
+            self._ui(lambda: (self.stop_busy(msg, token=token), self.refresh_after_sde()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2006,7 +2206,7 @@ class IndustrialApp:
             self.status.set("取消失败：%s" % exc)
 
     def refresh_prices(self):
-        self.status.set("正在刷新物价…")
+        token = self.start_busy("正在刷新物价…")
 
         def work():
             try:
@@ -2016,7 +2216,8 @@ class IndustrialApp:
                           else "，%d 项失败" % len(result.get("errors"))))
             except Exception as exc:
                 msg = "物价刷新失败：%s" % exc
-            self._ui(lambda: (self.status.set(msg), self.refresh_settings_view()))
+            self._ui(lambda: (self.stop_busy(msg, token=token),
+                              self.refresh_settings_view()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2160,7 +2361,7 @@ class IndustrialApp:
                                   text=" " + str(r.get("name") or ""), image=icon or "",
                                   values=("{:,.0f}".format(float(need or 0)),
                                           "{:,.0f}".format(float(buy or 0))))
-        self.notebook.select(7)
+        self._select_tab("生产规划")
         self.status.set("生产计划已生成：%s（购物清单 %d 项）" % (name, len(rows)))
 
     # ------------------------------------------------------------------
@@ -2195,7 +2396,8 @@ class IndustrialApp:
         cat_id = (getattr(self, "_rank_categories", {}) or {}).get(self.rank_category.get())
         do_refresh = bool(self.rank_refresh.get())
         self.rank_hint.configure(text="扫描中…")
-        self.notebook.select(7)
+        self._select_tab("利润排行")
+        token = self.start_busy("利润排行：正在扫描候选…")
 
         def work():
             try:
@@ -2223,6 +2425,9 @@ class IndustrialApp:
                     found = planner.find_blueprint(self.store, tid)
                     if found[0]:
                         pairs.append((tid, found[0]))
+                total = max(1, len(pairs))
+                self._ui(lambda t=total: self.set_progress(
+                    token, 0, t, "利润排行：正在分析 0/%d" % t))
                 # ② 求物料/产品并集，**只建一次上下文**（原实现每个候选建一次 → 120 个跑不完）
                 material_ids, product_ids = [], []
                 for _tid, bp in pairs:
@@ -2235,7 +2440,7 @@ class IndustrialApp:
                     material_ids + product_ids, product_ids, self.config,
                     [self.store.type_by_id(i) for i in product_ids])
                 out = []
-                for tid, bp in pairs:
+                for index, (tid, bp) in enumerate(pairs, 1):
                     try:
                         r = industry.product_breakdown(
                             self.store, bp, "manufacturing", me, te, 1,
@@ -2250,6 +2455,10 @@ class IndustrialApp:
                     row = dict(self.store.q1("SELECT name FROM types WHERE type_id=?", (tid,)) or {})
                     out.append((row.get("name") or str(tid), cost, value, profit,
                                 (profit / cost * 100.0) if cost else 0.0))
+                    if index % 5 == 0 or index == total:
+                        self._ui(lambda d=index, t=total: self.set_progress(
+                            token, d, t,
+                            "利润排行：正在分析 %d/%d" % (d, t)))
                 # 排序（效果类断言会检查单调性）
                 idx = {"利润率": 4, "利润": 3, "成本": 1}.get(sort_key, 4)
                 out.sort(key=lambda x: x[idx], reverse=True)
@@ -2263,11 +2472,14 @@ class IndustrialApp:
                                     "{:,.0f}".format(profit), "%.1f%%" % margin))
                     self.rank_hint.configure(text="已扫描 %d 个（按%s降序）" % (len(out), sort_key))
                     self.status.set("利润排行：%d 个产品（按%s）" % (len(out), sort_key))
+                    self.stop_busy(token=token)
 
                 self._ui(fill)
             except Exception as exc:
                 utils.log("利润排行扫描失败：%s", exc)
-                self._ui(lambda: self.rank_hint.configure(text="扫描失败：%s" % str(exc)[:70]))
+                self._ui(lambda: (self.rank_hint.configure(
+                    text="扫描失败：%s" % str(exc)[:70]),
+                    self.stop_busy(token=token)))
 
         threading.Thread(target=work, daemon=True).start()
         return None
@@ -2295,14 +2507,15 @@ class IndustrialApp:
             self.rank_hint.configure(text="请先在「物品」标签里列出物品")
             return
         self.rank_hint.configure(text="计算中…（%d 个）" % len(rows))
-        self.notebook.select(8)
+        self._select_tab("利润排行")
+        token = self.start_busy("利润排行：正在分析当前物品…")
 
         def isk(v):
             return "{:,.0f}".format(float(v or 0))
 
         def work():
             out = []
-            for type_id in rows:
+            for idx, type_id in enumerate(rows, 1):
                 name = dict(self.store.q1("SELECT name, category_id FROM types"
                                           " WHERE type_id=?", (type_id,)) or {})
                 bp = type_id if int(name.get("category_id") or 0) == 9 else None
@@ -2325,6 +2538,9 @@ class IndustrialApp:
                 profit = value - cost
                 out.append((name.get("name") or str(type_id), cost, value, profit,
                             (profit / cost * 100.0) if cost else 0.0))
+                if idx % 5 == 0 or idx == len(rows):
+                    self._ui(lambda d=idx, t=len(rows): self.set_progress(
+                        token, d, t, "利润排行：正在分析 %d/%d" % (d, t)))
             out.sort(key=lambda x: x[3], reverse=True)
 
             def fill():
@@ -2335,6 +2551,7 @@ class IndustrialApp:
                                                   "%.1f%%" % margin))
                 self.rank_hint.configure(text="已分析 %d 个（按利润降序）" % len(out))
                 self.status.set("利润排行完成：%d 个产品" % len(out))
+                self.stop_busy(token=token)
 
             self._ui(fill)
 
@@ -2397,7 +2614,8 @@ class IndustrialApp:
             self.cmp_hint.configure(text="没找到这个物品（试试中文全名或精确名称）")
             return
         self.cmp_hint.configure(text="正在查询 %s 的盘口…" % nm)
-        self.notebook.select(8)
+        self._select_tab("价格对比")
+        token = self.start_busy("正在查询 %s 的盘口…" % nm)
 
         def work():
             try:
@@ -2414,10 +2632,14 @@ class IndustrialApp:
                     text = "%s（%s）：ESI 没有返回盘口（可能该物品无挂单）" % (nm, tid)
                 # 同时把该物品放进对比表（含调整价/平均价）
                 rows = self.price_table([tid])
-                self._ui(lambda: (self.cmp_hint.configure(text=text), self._fill_cmp(rows)))
+                self._ui(lambda: (self.cmp_hint.configure(text=text),
+                                  self._fill_cmp(rows),
+                                  self.stop_busy(token=token)))
             except Exception as exc:
                 utils.log("查询盘口失败：%s", exc)
-                self._ui(lambda: self.cmp_hint.configure(text="查询盘口失败：%s" % str(exc)[:70]))
+                self._ui(lambda: (self.cmp_hint.configure(
+                    text="查询盘口失败：%s" % str(exc)[:70]),
+                    self.stop_busy(token=token)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2436,6 +2658,7 @@ class IndustrialApp:
             self.cmp_hint.configure(text="没找到这个物品")
             return
         self.cmp_hint.configure(text="正在拉取 %s 的历史…" % nm)
+        token = self.start_busy("正在拉取 %s 的 30 天历史…" % nm)
 
         def work():
             try:
@@ -2448,11 +2671,14 @@ class IndustrialApp:
                 avg = (self.core.market.history_prices([tid], days=30) or {}).get(tid)
                 text = ("%s（%s）近 30 天：%d 天有记录　30 天均价 %s"
                         % (nm, tid, len(rows), ("%.2f" % avg) if avg else "—"))
-                self._ui(lambda: self.cmp_hint.configure(text=text))
+                self._ui(lambda: (self.cmp_hint.configure(text=text),
+                                  self.stop_busy(token=token)))
                 utils.log("历史成交：%s 取到 %d 天（均价 %s）", nm, len(rows), avg)
             except Exception as exc:
                 utils.log("拉取历史失败：%s", exc)
-                self._ui(lambda: self.cmp_hint.configure(text="拉取历史失败：%s" % str(exc)[:70]))
+                self._ui(lambda: (self.cmp_hint.configure(
+                    text="拉取历史失败：%s" % str(exc)[:70]),
+                    self.stop_busy(token=token)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2467,7 +2693,8 @@ class IndustrialApp:
             self.cmp_hint.configure(text="请先在「物品」标签里列出物品")
             return
         self.cmp_hint.configure(text="对比中…（%d 个）" % len(ids))
-        self.notebook.select(9)
+        self._select_tab("价格对比")
+        token = self.start_busy("正在对比 %d 个物品的价格…" % len(ids))
 
         def work():
             try:
@@ -2484,6 +2711,7 @@ class IndustrialApp:
                                                  "{:,.2f}".format(spread), "%.1f%%" % pct))
                 self.cmp_hint.configure(text="已对比 %d 个（本地物价）" % len(rows))
                 self.status.set("价格对比完成：%d 个物品" % len(rows))
+                self.stop_busy(token=token)
             self._ui(fill)
 
         threading.Thread(target=work, daemon=True).start()
@@ -2609,19 +2837,24 @@ class IndustrialApp:
         if not cid:
             self.cache_info.configure(text="请先在上表选中一个角色")
             return
-        self.status.set("正在刷新角色 %s 的 ESI 数据…" % cid)
+        token = self.start_busy("正在刷新角色 %s 的 ESI 数据…" % cid)
+
+        def progress(done, total, name):
+            self._ui(lambda d=done, t=total, n=name:
+                     self.set_progress(token, d, t, "正在刷新：%s（%d/%d）" % (n, d, t)))
 
         def work():
             try:
                 result = self.core.data.refresh_all(cid, include_corporation=True,
-                                                    include_assets=True)
+                                                    include_assets=True,
+                                                    progress=progress)
                 steps = (result or {}).get("steps") or []
                 failed = [s for s in steps if not s.get("ok")]
                 msg = "刷新完成：%d 步%s" % (len(steps),
                                             "" if not failed else "，%d 步失败" % len(failed))
             except Exception as exc:
                 msg = "刷新失败：%s" % str(exc)[:80]
-            self._ui(lambda: (self.status.set(msg), self.load_data_views()))
+            self._ui(lambda: (self.stop_busy(msg, token=token), self.load_data_views()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2631,13 +2864,16 @@ class IndustrialApp:
             self.cache_info.configure(text="请先在上表选中一个角色")
             return
 
+        token = self.start_busy("正在读取%s…" % label)
+
         def work():
             try:
                 data = fn(cid)
                 text = "%s（角色 %s）：%s" % (label, cid, json.dumps(data, ensure_ascii=False)[:220])
             except Exception as exc:
                 text = "%s失败：%s" % (label, str(exc)[:100])
-            self._ui(lambda: self.cache_info.configure(text=text))
+            self._ui(lambda: (self.cache_info.configure(text=text),
+                              self.stop_busy(token=token)))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2677,6 +2913,7 @@ class IndustrialApp:
 
     def refresh_cost_indices(self):
         self.cache_info.configure(text="正在刷新系统成本指数…")
+        token = self.start_busy("正在刷新系统成本指数…")
 
         def work():
             try:
@@ -2686,6 +2923,7 @@ class IndustrialApp:
             except Exception as exc:
                 msg = "刷新成本指数失败：%s" % str(exc)[:80]
             self._ui(lambda: (self.cache_info.configure(text=msg),
+                              self.stop_busy(token=token),
                               self.refresh_settings_view()))
 
         threading.Thread(target=work, daemon=True).start()
@@ -2849,6 +3087,17 @@ class IndustrialApp:
         else:
             messagebox.showinfo("日志文件夹", "路径：%s" % logsetup.log_dir(cfgmod.ROOT))
 
+    def _select_tab(self, name):
+        """按标签标题切换页签；找不到返回 None。不再硬编码索引。"""
+        try:
+            for tab_id in self.notebook.tabs():
+                if (self.notebook.tab(tab_id, "text") or "").strip() == name:
+                    self.notebook.select(tab_id)
+                    return tab_id
+        except Exception as exc:
+            logsetup.report("切换视图失败：%s" % name, exc)
+        return None
+
     def on_nav(self, name):
         """工具栏按钮 → 切到对应标签页。
 
@@ -2856,14 +3105,10 @@ class IndustrialApp:
         于是点了等于没反应（用户实测反馈）。按**标签页标题**查找，不硬编码索引 ——
         将来增删标签页也不会错位。
         """
-        try:
-            for tab_id in self.notebook.tabs():
-                if (self.notebook.tab(tab_id, "text") or "").strip() == name:
-                    self.notebook.select(tab_id)
-                    self.status.set("已切换到「%s」" % name)
-                    return tab_id
-        except Exception as exc:
-            logsetup.report("切换视图失败：%s" % name, exc)
+        tab_id = self._select_tab(name)
+        if tab_id is not None:
+            self.status.set("已切换到「%s」" % name)
+            return tab_id
         self.status.set("没有找到「%s」视图" % name)
         return None
 
@@ -2880,7 +3125,7 @@ class IndustrialApp:
             return None
 
     def on_item_activate(self, _event=None):
-        self.notebook.select(1)          # 双击 → 切到「蓝图计算」
+        self._select_tab("蓝图计算")      # 双击 → 切到「蓝图计算」
         self.recalculate()
 
     def recalculate(self):
@@ -3249,7 +3494,7 @@ class IndustrialApp:
         if not cid:
             self.fuel_info.configure(text="请先登录，再读取军团建筑")
             return
-        self.status.set("正在读取军团建筑…")
+        token = self.start_busy("正在读取军团建筑…")
 
         def work():
             try:
@@ -3257,7 +3502,7 @@ class IndustrialApp:
                 msg = "军团建筑：%s" % (result.get("count") if isinstance(result, dict) else result)
             except Exception as exc:
                 msg = "读取军团建筑失败：%s" % str(exc)[:80]
-            self._ui(lambda: (self.status.set(msg), self.load_facilities()))
+            self._ui(lambda: (self.stop_busy(msg, token=token), self.load_facilities()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -3462,7 +3707,7 @@ class IndustrialApp:
                              text=" " + str(m.get("name") or tid), image=icon or "",
                              values=("{:,}".format(int(m.get("quantity") or 0)),
                                      isk(m.get("unit_price")), isk(m.get("total_price"))))
-        self.notebook.select(1)
+        self._select_tab("蓝图计算")
         self.multi_info.configure(text="合并计算完成：%d 种材料（见上方材料表）" % len(mats))
 
     def _breakdown(self, blueprint_id: int, me: float, te: float, runs: int) -> dict:
@@ -4301,7 +4546,7 @@ class IndustrialApp:
             # 点左侧分组必须自动切到「物品」标签（用户实测：停留在蓝图计算时看不到物品）。
             if self.tree.get_children():
                 node = self.tree.get_children()[0]
-                self.notebook.select(2)
+                self._select_tab("研究模拟")
                 self.tree.focus(node)
                 self.tree.selection_set(node)
                 self.on_select()
@@ -4372,8 +4617,8 @@ class IndustrialApp:
         except Exception as exc:
             problems.append("费用构成遇 None 抛异常：%r" % exc)
         try:
-            self.start_busy("自检")
-            self.stop_busy("自检完成")
+            _progress_token = self.start_busy("自检")
+            self.stop_busy("自检完成", token=_progress_token)
             print("  修复验证：进度条可启停")
         except Exception as exc:
             problems.append("进度条启停失败：%r" % exc)
@@ -4478,7 +4723,7 @@ class IndustrialApp:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="EVE终极商人助手（欧服本地版）")
+    parser = argparse.ArgumentParser(description="EVE工具集（欧服本地版）")
     parser.add_argument("--self-test", action="store_true", help="无头自检后退出")
     args = parser.parse_args(argv)
 

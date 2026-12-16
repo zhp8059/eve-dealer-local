@@ -38,7 +38,7 @@ def _fmt_time(ts):
 
 class LPStoreWindow(DealerWindow):
     def __init__(self, parent, core, config: dict, initial_character_id=None):
-        super().__init__(parent, core, config, "忠诚点价值 · EVE终极商人助手",
+        super().__init__(parent, core, config, "忠诚点价值 · EVE工具集",
                          initial_character_id=initial_character_id, geometry="1360x860")
         self.service = LPStoreService(self.store, self.esi, self.config)
         self.evaluator = LPEvaluator(self.store, self.market, self.config)

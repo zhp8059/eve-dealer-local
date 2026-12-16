@@ -15,7 +15,7 @@ $version = $versionLine.Matches[0].Groups[1].Value
 & (Join-Path $PSScriptRoot "build_launcher.ps1") -ProjectRoot $ProjectRoot
 
 $releaseRoot = Join-Path $ProjectRoot "build\release"
-$stage = Join-Path $releaseRoot "EVE终极商人助手"
+$stage = Join-Path $releaseRoot "EVE工具集"
 if (Test-Path -LiteralPath $stage) {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
@@ -29,14 +29,14 @@ foreach ($name in @("app", "desktop", "runtime")) {
     Copy-Item -LiteralPath $src -Destination $stage -Recurse
 }
 foreach ($name in @("app.ico", "config.json.example", "LICENSE", "README.md",
-                    "启动EVE终极商人助手.bat")) {
+                    "启动EVE工具集.bat")) {
     $src = Join-Path $ProjectRoot $name
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination $stage
     }
 }
 
-$launcher = Join-Path $ProjectRoot "build\launcher\EVE终极商人助手.exe"
+$launcher = Join-Path $ProjectRoot "build\launcher\EVE工具集.exe"
 if (-not (Test-Path -LiteralPath $launcher)) {
     throw "启动器不存在：$launcher"
 }
@@ -57,7 +57,7 @@ Get-ChildItem -LiteralPath $stage -Recurse -File |
 
 $zipPath = $null
 if ($Zip) {
-    $zipPath = Join-Path $releaseRoot ("EVE终极商人助手_v{0}_portable.zip" -f $version)
+    $zipPath = Join-Path $releaseRoot ("EVE工具集_v{0}_portable.zip" -f $version)
     if (Test-Path -LiteralPath $zipPath) {
         Remove-Item -LiteralPath $zipPath -Force
     }

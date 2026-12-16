@@ -3,7 +3,7 @@ chcp 65001 >nul
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-title EVE终极商人助手 - 欧服本地版
+title EVE工具集 - 欧服本地版
 
 set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"

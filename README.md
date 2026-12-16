@@ -1,4 +1,4 @@
-# EVE终极商人助手 · 欧服本地版（MVP）
+# EVE工具集 · 欧服本地版（MVP）
 
 这是把原 `EVE_Dealer` 重构到 Python 的本地版本。它不再依赖原软件的远程 MySQL、会员登录或 `.dam` 静态数据库文件，而是：
 
@@ -14,7 +14,7 @@
 >
 > 源码仓库：<https://github.com/zhp8059/eve-dealer-local>
 
-![界面预览：搜索 Tritanium 后的结果](docs/screenshot.png)
+![界面预览：搜索大天使后的结果](docs/screenshot.png)
 
 ---
 
@@ -22,10 +22,10 @@
 
 ### 方式一：便携 EXE 发布包
 
-如果拿到的是 `EVE终极商人助手_v<版本>_portable.zip`，解压后直接双击：
+如果拿到的是 `EVE工具集_v<版本>_portable.zip`，解压后直接双击：
 
 ```text
-EVE终极商人助手.exe
+EVE工具集.exe
 ```
 
 这个 EXE 是便携启动器；`runtime/`（Python + Tkinter）、`app/`、`desktop/` 与它放在同一目录。
@@ -33,7 +33,7 @@ EVE终极商人助手.exe
 `config.json`、`logs/`。首次运行需要按「设置」页导入或下载 SDE，并登录 EVE。
 发布包不包含任何个人数据或令牌。
 
-如果发布包没有附带启动器，仍可用 `启动EVE终极商人助手.bat` 或下面的方式运行。
+如果发布包没有附带启动器，仍可用 `启动EVE工具集.bat` 或下面的方式运行。
 
 构建发布包：
 
@@ -46,14 +46,14 @@ powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Zip
 
 源码仓库的 `release/` 目录保留当前启动器 EXE 和发布说明；完整可运行 ZIP
 （含运行时、程序代码和启动器）在 GitHub Release 的附件里，附件名为
-`EVE_Dealer_Local_v1.12.0_portable.zip`。
+`EVE_Toolkit_v<版本>_portable.zip`（当前版本 v1.13.0）。
 
 ### 方式二：使用完整本地包
 
 如果你拿到的是包含 `runtime/`、`data/` 的完整本地包，双击项目根目录下的：
 
 ```text
-启动EVE终极商人助手.bat
+启动EVE工具集.bat
 ```
 
 完整本地包已经自带 `runtime/`（Python 3.15 + Tkinter），一般不需要另装 Python。脚本会依次尝试：
@@ -141,10 +141,17 @@ python -m desktop.main
 - **生产规划**：多级 BOM、购物清单、自产与库存抵扣。
 - **利润排行**：基于本地价格数据扫描产品利润。
 - **价格对比**：调整价 / 平均价 / 最低卖单 / 最高买单 / 价差对比。
+- **功能模块**：左侧分组导航，右侧嵌入显示资产财富、商品分析、合同分析等模块；
+  模块与主窗口共用顶部进度条和底部状态栏。
 - **设置**：SDE、角色、设施、市场参数、本地数据库、关于信息等。
 
-工具栏的 **「功能模块」** 菜单打开独立的功能窗口：
+工具栏的 **「功能模块」** 菜单和同名标签页会在主窗口内显示以下模块
+（v1.13.0 起不再弹出独立窗口）：
 
+- **界面与修复**（v1.13.0）：主窗口顶部新增共享进度条，ESI 拉取、数据刷新和扫描
+  统一显示；功能模块改为嵌入主窗口的「功能模块」标签页；修复库存“全部”范围、
+  ESI 分页缓存导致的库存截断、物品列表图标/文字行高和利润排行扫描跳页问题；
+  窗口/启动器图标换为 `black_cat_icon.ico`，软件名改为 **EVE工具集**。
 - **商品分析**（v1.6.0）：提供价格、倒卖、跑商、制造、再生五种模式；支持星域、
   分类、物品名、最低交易量、价格区间、正利润和 ME/TE 等过滤，按表头排序。
   - 倒卖按同星域改单的挂买/挂卖计算，跑商自动比较“现买挂卖”和“挂买现卖”；
@@ -274,8 +281,8 @@ python -m desktop.main
 
 本项目额外/不同的部分：
 
-- 产品名和界面显示改为 **EVE终极商人助手 · 欧服本地版**；
-- 窗口图标沿用原 EVE Dealer 的 `app.ico`；
+- 产品名和界面显示改为 **EVE工具集 · 欧服本地版**；
+- 窗口/启动器图标使用 `black_cat_icon.ico`（替换原 EVE Dealer 图标）；
 - 使用 `data/industry.db` 作为预置本地数据库，移除了对原软件远程 MySQL 和 `.dam` 的依赖；
 - 新增新的启动脚本、项目说明和文档整理；
 - 后续会在该底座上继续迁移 EVE Dealer 的交易/资产/合同等功能。
@@ -302,7 +309,7 @@ EVE_Dealer_Local/
 │  └─ ...
 ├─ desktop/                Tkinter 桌面界面
 │  ├─ main.py              桌面主窗口、标签页
-│  ├─ dealer_ui/           功能模块窗口（资产财富……）
+│  ├─ dealer_ui/           功能模块面板（嵌入主窗口：资产财富……）
 │  ├─ login.py             EVE SSO 本地回调
 │  └─ certs/               本地 HTTPS 自签证书
 ├─ data/
@@ -314,10 +321,10 @@ EVE_Dealer_Local/
 ├─ tests/                  单元测试与验收脚本
 ├─ tools/                  维护工具
 ├─ config.json             运行配置（SSO/市场等）
-├─ app.ico                 窗口图标（沿用原 EVE Dealer 图标）
+├─ app.ico                 窗口/启动器图标（black_cat_icon.ico）
 ├─ LICENSE                 MIT 许可证（上游）
 ├─ NOTICE.md               第三方/商标/数据来源声明
-├─ 启动EVE终极商人助手.bat  启动脚本
+├─ 启动EVE工具集.bat  启动脚本
 └─ README.md
 ```
 

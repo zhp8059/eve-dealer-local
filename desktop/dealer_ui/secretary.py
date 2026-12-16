@@ -61,7 +61,7 @@ class SecretaryWindow(DealerWindow):
     )
 
     def __init__(self, parent, core, config: dict, initial_character_id=None):
-        super().__init__(parent, core, config, "秘书商小助 · EVE终极商人助手",
+        super().__init__(parent, core, config, "秘书商小助 · EVE工具集",
                          initial_character_id=initial_character_id,
                          geometry="1080x760")
         self._build_ui()

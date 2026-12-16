@@ -252,8 +252,9 @@ class ESI:
             if (self.config.get("respect_expires", True) and expires > now) or ttl_ok:
                 self.stats["cache_hits"] += 1
                 data = utils.jloads(cached.get("body"), None) if expect_json else cached.get("body")
+                cached_headers = utils.jloads(cached.get("headers"), {}) or {}
                 return {"data": data, "status": cached.get("status") or 200,
-                        "headers": {}, "from_cache": True, "url": url}
+                        "headers": cached_headers, "from_cache": True, "url": url}
             if cached.get("etag"):
                 headers_extra["If-None-Match"] = cached["etag"]
 
@@ -298,8 +299,12 @@ class ESI:
                     etag = resp.headers.get("ETag")
                     expires = self._expires_epoch(resp.headers)
                     if cacheable:
+                        cache_headers = {}
+                        x_pages = resp.headers.get("X-Pages")
+                        if x_pages is not None:
+                            cache_headers["X-Pages"] = str(x_pages)
                         self.store.cache_put(key, url, text, etag=etag, expires=expires,
-                                             status=resp.status)
+                                             status=resp.status, headers=cache_headers)
                     data = utils.jloads(text, None) if expect_json else text
                     return {"data": data, "status": resp.status,
                             "headers": dict(resp.headers), "from_cache": False, "url": url}
@@ -319,7 +324,10 @@ class ESI:
                     self.store.cache_touch(key, expires or (utils.now() + 300))
                     self.stats["not_modified"] += 1
                     data = utils.jloads(cached.get("body"), None) if expect_json else cached.get("body")
-                    return {"data": data, "status": 304, "headers": dict(hdrs),
+                    cached_headers = utils.jloads(cached.get("headers"), {}) or {}
+                    if hdrs.get("X-Pages") is not None:
+                        cached_headers["X-Pages"] = str(hdrs.get("X-Pages"))
+                    return {"data": data, "status": 304, "headers": cached_headers,
                             "from_cache": True, "url": url}
 
                 if status == 420:

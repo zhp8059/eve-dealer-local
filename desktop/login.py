@@ -24,7 +24,7 @@ PAGE_OK = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
              display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
 <div style="text-align:center">
   <h2 style="color:#5fd36a">✓ 授权成功</h2>
-  <p>可以关闭这个页面，回到「EVE终极商人助手」继续操作。</p>
+  <p>可以关闭这个页面，回到「EVE工具集」继续操作。</p>
 </div></body></html>"""
 
 PAGE_FAIL = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">

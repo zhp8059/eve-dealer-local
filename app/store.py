@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS http_cache (
     expires    INTEGER DEFAULT 0,
     fetched_at INTEGER,
     status     INTEGER,
-    body       TEXT
+    body       TEXT,
+    headers    TEXT
 );
 
 -- ---------------- SDE ----------------
@@ -627,6 +628,7 @@ class Store:
         additions = {
             "industry_modifier_sources": [("filter_id", "INTEGER")],
             "characters": [("link_state", "TEXT DEFAULT ''"), ("link_state_at", "INTEGER")],
+            "http_cache": [("headers", "TEXT")],
             "index_notes": [],
         }
         for table, columns in additions.items():
@@ -644,6 +646,11 @@ class Store:
                         conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
                     except Exception:
                         pass
+        # 旧版缓存没有保存响应头，分页请求会误以为只有一页；清掉这些旧缓存即可。
+        try:
+            conn.execute("DELETE FROM http_cache WHERE headers IS NULL")
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # 连接
@@ -936,13 +943,15 @@ class Store:
         return dict(row) if row else None
 
     def cache_put(self, cache_key: str, url: str, body: str, etag=None,
-                  expires=None, status=200) -> None:
+                  expires=None, status=200, headers=None) -> None:
         self.x(
-            "INSERT INTO http_cache(cache_key,url,etag,expires,fetched_at,status,body)"
-            " VALUES(?,?,?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET"
+            "INSERT INTO http_cache(cache_key,url,etag,expires,fetched_at,status,body,headers)"
+            " VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET"
             " url=excluded.url, etag=excluded.etag, expires=excluded.expires,"
-            " fetched_at=excluded.fetched_at, status=excluded.status, body=excluded.body",
-            (cache_key, url, etag, int(expires or 0), utils.now(), int(status), body),
+            " fetched_at=excluded.fetched_at, status=excluded.status, body=excluded.body,"
+            " headers=excluded.headers",
+            (cache_key, url, etag, int(expires or 0), utils.now(), int(status), body,
+             utils.jdumps(headers or {})),
         )
 
     def cache_touch(self, cache_key: str, expires=None) -> None:
@@ -1488,6 +1497,9 @@ class Store:
             "SELECT type_id, SUM(quantity) qty FROM assets WHERE scope=? GROUP BY type_id", (scope,))}
 
     def assets_meta(self, scope: str):
+        if str(scope or "all").strip().lower() in ("all", "", "none"):
+            row = self.q1("SELECT COUNT(*) n, MAX(fetched_at) ts FROM assets")
+            return {"entries": row["n"] or 0, "fetched_at": row["ts"]}
         row = self.q1("SELECT COUNT(*) n, MAX(fetched_at) ts FROM assets WHERE scope=?", (scope,))
         return {"entries": row["n"] or 0, "fetched_at": row["ts"]}
 

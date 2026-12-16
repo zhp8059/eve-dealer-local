@@ -34,7 +34,7 @@ def _fmt_time_short(iso):
 
 class ContractWindow(DealerWindow):
     def __init__(self, parent, core, config: dict, initial_character_id=None):
-        super().__init__(parent, core, config, "合同分析 · EVE终极商人助手",
+        super().__init__(parent, core, config, "合同分析 · EVE工具集",
                          initial_character_id=initial_character_id, geometry="1380x860")
         self.service = ContractService(self.store, self.esi, self.config)
         self.analyzer = ContractAnalyzer(self.store, self.market, self.config)
@@ -385,8 +385,9 @@ class ContractWindow(DealerWindow):
         region_name = self.region_var.get()
 
         def progress(done, total, ok, errors, bpc):
-            self._ui(lambda d=done, t=total, o=ok, e=errors, b=bpc: self.set_status(
-                "扫描合同物品 %d/%d（成功 %d，失败 %d，含蓝图 %d）" % (d, t, o, e, b)))
+            self._ui(lambda d=done, t=total, o=ok, e=errors, b=bpc: self.set_progress(
+                d, t, "扫描合同物品 %d/%d（成功 %d，失败 %d，含蓝图 %d）"
+                % (d, t, o, e, b)))
 
         def work():
             refresh = self.service.refresh_region(region_id)
@@ -414,8 +415,9 @@ class ContractWindow(DealerWindow):
         region_name = self.region_var.get()
 
         def progress(done, total, ok, errors, bpc):
-            self._ui(lambda d=done, t=total, o=ok, e=errors, b=bpc: self.set_status(
-                "扫描合同物品 %d/%d（成功 %d，失败 %d，含蓝图 %d）" % (d, t, o, e, b)))
+            self._ui(lambda d=done, t=total, o=ok, e=errors, b=bpc: self.set_progress(
+                d, t, "扫描合同物品 %d/%d（成功 %d，失败 %d，含蓝图 %d）"
+                % (d, t, o, e, b)))
 
         def work():
             scan = self.service.scan_pending(region_id, limit=batch, progress=progress)

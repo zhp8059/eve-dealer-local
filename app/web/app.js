@@ -2056,7 +2056,7 @@ function viewAbout() {
   const env = (rep && rep.environment) || {};
   return `
   <div class="card">
-    <div class="card-title"><strong>EVE终极商人助手 · 欧服本地版</strong><span class="hint-tiny">仅欧服 Tranquility</span></div>
+    <div class="card-title"><strong>EVE工具集 · 欧服本地版</strong><span class="hint-tiny">仅欧服 Tranquility</span></div>
     <div class="hint">
       一个不需要安装任何第三方库的本地工业计算工具：直接读取你自己的 ESI 数据（角色 + 军团工业项目、
       蓝图、库存），并结合 CCP 官方静态数据（SDE）做材料、任务费用、时间与利润计算。<br><br>

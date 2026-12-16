@@ -251,8 +251,8 @@ class DemandDialog(tk.Toplevel):
 class RefiningAppraisalWindow(DealerWindow):
     def __init__(self, parent, core, config: dict, initial_character_id=None,
                  initial_tab: str = "refining"):
-        title = "精炼配矿 · EVE终极商人助手" if initial_tab == "refining" else \
-            "物资估价 · EVE终极商人助手"
+        title = "精炼配矿 · EVE工具集" if initial_tab == "refining" else \
+            "物资估价 · EVE工具集"
         super().__init__(parent, core, config, title,
                          initial_character_id=initial_character_id,
                          geometry="1280x820")

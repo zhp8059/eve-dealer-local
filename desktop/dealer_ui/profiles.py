@@ -21,7 +21,7 @@ class CharacterProfileWindow(DealerWindow):
     }
 
     def __init__(self, parent, core, config: dict, initial_character_id=None):
-        super().__init__(parent, core, config, "人物档案 · EVE终极商人助手",
+        super().__init__(parent, core, config, "人物档案 · EVE工具集",
                          initial_character_id=initial_character_id, geometry="1280x840")
         self._characters = []
         self._char_by_label = {}

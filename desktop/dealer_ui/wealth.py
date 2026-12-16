@@ -60,7 +60,7 @@ def _state_label(state) -> str:
 
 class AssetWealthWindow(DealerWindow):
     def __init__(self, parent, core, config: dict, initial_character_id=None):
-        super().__init__(parent, core, config, "资产财富 · EVE终极商人助手",
+        super().__init__(parent, core, config, "资产财富 · EVE工具集",
                          initial_character_id=initial_character_id,
                          geometry="1240x780")
         self.orders_data = OrdersData(core.store, core.esi, config)

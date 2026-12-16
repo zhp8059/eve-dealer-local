@@ -12,7 +12,7 @@ $icon = Join-Path $ProjectRoot "app.ico"
 $source = Join-Path $ProjectRoot "tools\launcher\EveDealerLauncher.cs"
 $outDir = Join-Path $ProjectRoot "build\launcher"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$out = Join-Path $outDir "EVE终极商人助手.exe"
+$out = Join-Path $outDir "EVE工具集.exe"
 
 & $csc /nologo /target:winexe /platform:anycpu `
     /codepage:65001 `

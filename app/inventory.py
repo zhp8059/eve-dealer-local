@@ -281,15 +281,20 @@ class IndustryData:
         sql = ("SELECT a.type_id, SUM(a.quantity) AS quantity, COUNT(*) AS stacks,"
                " MAX(a.location_id) AS location_id, MIN(a.location_flag) AS location_flag"
                " FROM assets a")
-        params = [scope]
-        where = ["a.scope=?"]
+        all_scopes = str(scope or "all").strip().lower() in ("all", "", "none")
+        params = []
+        where = []
+        if not all_scopes:
+            where.append("a.scope=?")
+            params.append(scope)
         if query:
             where.append("EXISTS (SELECT 1 FROM types t WHERE t.type_id=a.type_id AND t.name LIKE ?)")
             params.append("%%%s%%" % query.replace("%", ""))
         if location_id:
             where.append("a.location_id=?")
             params.append(int(location_id))
-        sql += " WHERE " + " AND ".join(where)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         sql += " GROUP BY a.type_id ORDER BY SUM(a.quantity) DESC LIMIT ?"
         params.append(int(limit))
         rows = [dict(r) for r in self.store.q(sql, params)]
@@ -582,7 +587,7 @@ class IndustryData:
     # 汇总：把所有相关数据一次性拉全
     # ------------------------------------------------------------------
     def refresh_all(self, character_id: int, include_corporation: bool = True,
-                    include_assets: bool = True) -> dict:
+                    include_assets: bool = True, progress=None) -> dict:
         character_id = int(character_id)
         character = self.character(character_id)
         report = {"character_id": character_id, "steps": []}
@@ -596,19 +601,35 @@ class IndustryData:
                 report["steps"].append({"name": name, "ok": False, "error": str(exc)})
                 return None
 
-        step("角色工业项目", lambda: self.fetch_character_jobs(character_id))
-        step("角色蓝图", lambda: self.fetch_character_blueprints(character_id))
+        jobs = [
+            ("角色工业项目", lambda: self.fetch_character_jobs(character_id)),
+            ("角色蓝图", lambda: self.fetch_character_blueprints(character_id)),
+        ]
         if include_assets:
-            step("角色库存", lambda: self.fetch_character_assets(character_id))
-        step("角色职位", lambda: self.character_roles(character_id))
-        step("角色技能", lambda: self.character_skills(character_id))
+            jobs.append(("角色库存", lambda: self.fetch_character_assets(character_id)))
+        jobs.extend([
+            ("角色职位", lambda: self.character_roles(character_id)),
+            ("角色技能", lambda: self.character_skills(character_id)),
+        ])
 
         corporation_id = character.get("corporation_id")
         if include_corporation and corporation_id:
-            step("军团工业项目", lambda: self.fetch_corporation_jobs(corporation_id, character_id))
-            step("军团蓝图", lambda: self.fetch_corporation_blueprints(corporation_id, character_id))
+            jobs.append(("军团工业项目",
+                         lambda: self.fetch_corporation_jobs(corporation_id, character_id)))
+            jobs.append(("军团蓝图",
+                         lambda: self.fetch_corporation_blueprints(corporation_id, character_id)))
             if include_assets:
-                step("军团库存", lambda: self.fetch_corporation_assets(corporation_id, character_id))
+                jobs.append(("军团库存",
+                             lambda: self.fetch_corporation_assets(corporation_id, character_id)))
+
+        total = len(jobs)
+        for index, (name, fn) in enumerate(jobs, 1):
+            step(name, fn)
+            if progress:
+                try:
+                    progress(index, total, name)
+                except Exception:
+                    pass
         return report
 
     # ------------------------------------------------------------------
