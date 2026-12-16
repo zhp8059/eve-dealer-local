@@ -42,11 +42,15 @@ def summary(core):
             import time
             when=time.strftime("%m-%d %H:%M",time.localtime(row["updated_at"] or 0))
             notes.append((region,"缓存买单达标",row["name"],when))
-    picks=opportunities(db,10000002,10000043,1e8,10000,0,0.01,float(core.config.get("market_sales_tax",0.015)))
+    from . import trade
+    p=trade.preferences(db,core.config)
+    picks,why=trade.scan(db,p)
+    a,b=trade.pair(db)
+    route=f"{trade.HUBS[a]['name']} → {trade.HUBS[b]['name']} · {p['cash']:,.0f} ISK / {p['cargo']:,.0f} m³ · 运费 {p['freight']:g}/m³ · 滑点 {p['slip']:g}%"
     return dict(total=sum(r["total_value"] for r in personal) if personal else None,
                 cash=sum(wallets) if wallets else None,personal=len(personal),wallets=len(wallets),
                 running=sum(r["running"] for r in personal),notes=notes,series=series,
                 build=build.get("build_number"),rank=db.kv_get("last_industry_scan",{}) or {},
-                market=[r for r in picks if r["net"]>0 and not r["note"]][:5],
+                market=picks[:5],route=route,why=why,
                 favorites=db.kv_get("favorite_ids",[]) or [],recent=db.kv_get("recent_types",[]) or [])
 

@@ -117,9 +117,7 @@ class Dashboard(DealerWindow):
         self.hints["rank"].configure(text=scan.get("label") or "请在利润排行中扫描产品，按预计利润展示正收益候选")
         for n,c,v,p,m in scan.get("rows",[]):
             self.tables["rank"].insert("","end",values=(n,money(c),money(v),money(p),f"{m:.1f}%"))
-        self.hints["market"].configure(text="吉他星域 → 艾玛星域 · 1 亿 ISK / 1 万 m³ · 单侧滑点 1%，未计运费 · 仅列近期且有成交记录的正收益报价")
-        if not data["market"]:
-            self.hints["market"].configure(text="暂无通过筛选的报价，请在跨星域机会中同步物品行情。")
+        self.hints["market"].configure(text=("当前路线" if hide else data["route"]) + (" · "+data["why"] if not data["market"] else " · 即时成交估算"))
         for row in data["market"]:
             self.tables["market"].insert("","end",values=(row["name"],money(row["ask"]),money(row["bid"]),row["qty"],money(row["net"])))
         for key in ("favorites","recent"):
