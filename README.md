@@ -1,5 +1,7 @@
 # EVE工具集 · 欧服本地版（MVP）
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 这是把原 `EVE_Dealer` 重构到 Python 的本地版本。它不再依赖原软件的远程 MySQL、会员登录或 `.dam` 静态数据库文件，而是：
 
 - 使用 **EVE 官方 SSO（Tranquility / 欧服，OAuth 2.0 + PKCE）** 登录；
@@ -13,6 +15,8 @@
 > **源码仓库说明**：本仓库保存源代码。`runtime/`（便携 Python）、`data/`（预置 SQLite/SDE）和 `config.json` 由 `.gitignore` 排除，不会进入 Git；如果需要直接运行，请使用便携发布包或完整本地包，或按下面“方式三”安装 Python 和 Tkinter 后运行，并在首次启动后导入 SDE。
 >
 > 源码仓库：<https://github.com/zhp8059/eve-dealer-local>
+>
+> **开源许可**：本项目以 **MIT License** 开源发布，见 [LICENSE](LICENSE)；欢迎通过 Issue / PR 参与。
 
 ![界面预览：搜索大天使后的结果](docs/screenshot.png)
 
@@ -277,7 +281,7 @@ python -m desktop.main
 
 ## 与上游项目的区别
 
-上游项目：`zhp8059/eve-industry-calculator`（MIT），v0.9.38。本项目的 `app/`、`desktop/`、`tests/` 中大量代码直接复用该 MIT 内核；本仓库保留了原始 `LICENSE` 和 `NOTICE.md`，并在本节说明衍生关系。
+上游项目：`zhp8059/eve-industry-calculator`（MIT），v0.9.38。本项目的 `app/`、`desktop/`、`tests/` 中大量代码直接复用该 MIT 内核；本项目自身同样以 MIT 许可发布，完整条款见 `LICENSE`，衍生关系与第三方声明见 `NOTICE.md`。
 
 本项目额外/不同的部分：
 
@@ -322,7 +326,7 @@ EVE_Dealer_Local/
 ├─ tools/                  维护工具
 ├─ config.json             运行配置（SSO/市场等）
 ├─ app.ico                 窗口/启动器图标（black_cat_icon.ico）
-├─ LICENSE                 MIT 许可证（上游）
+├─ LICENSE                 MIT 许可证（本项目及上游）
 ├─ NOTICE.md               第三方/商标/数据来源声明
 ├─ 启动EVE工具集.bat  启动脚本
 └─ README.md
@@ -372,6 +376,17 @@ python -m desktop.main
 7. 便携发布包采用“启动器 EXE + 同目录运行时”的形式，而不是把运行时塞进单个 EXE；
    这样升级代码、备份数据和处理登录证书都更直接。源码仓库本身不提交 `runtime/`，
    请使用 GitHub Release 里的便携 ZIP 或本地构建。
+
+---
+
+## 开源许可
+
+本项目源代码以 **MIT License** 开源发布，完整文本见 [LICENSE](LICENSE)。你可以自由使用、复制、修改、合并、发布、分发、再许可和/或销售本软件，只需保留版权声明和许可声明。
+
+- 上游 `eve-industry-calculator` 同样采用 MIT 许可，原始版权与许可声明已保留；详见 [NOTICE.md](NOTICE.md)。
+- 便携包自带的 Python 运行时使用 PSF-2.0 许可证，其许可证文件随包附带。
+- 与 CCP / EVE Online 相关的商标、数据与图标权利声明见 [NOTICE.md](NOTICE.md)。
+- 本项目是非官方第三方工具，不代表或隶属于 CCP hf。
 
 ---
 
