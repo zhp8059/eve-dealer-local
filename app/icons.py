@@ -17,6 +17,10 @@ from __future__ import annotations
 
 import os
 import queue
+import json
+import zipfile
+from .config import BUNDLE
+from collections import OrderedDict
 import threading
 import urllib.error
 import urllib.request
@@ -30,12 +34,34 @@ class IconCache:
     def __init__(self, directory: str):
         self.dir = os.path.abspath(directory)
         os.makedirs(self.dir, exist_ok=True)
-        self._photos = {}          # (type_id, size) -> PhotoImage，避免被垃圾回收
+        self._photos = OrderedDict()          # (type_id, size) -> PhotoImage，避免被垃圾回收
         self._lock = threading.Lock()
         self._failed = set()
         self.pending = set()
         self.requests = queue.Queue(512)
         self.started = False
+        self.index = {}
+        self.categories = {}
+        try:
+            self.pack = zipfile.ZipFile(os.path.join(BUNDLE, "icons.pack"))
+            self.index = json.loads(self.pack.read("index.json"))
+            self.categories = json.loads(self.pack.read("categories.json"))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+            self.index = {}
+
+    def placeholder(self, root, tid):
+        import tkinter as tk
+        cat = self.categories.get(str(tid))
+        key = ("fallback", cat)
+        if key not in self._photos:
+            image = tk.PhotoImage(master=root,width=32,height=32)
+            color = {9:"#478cca",6:"#6aa9b1",7:"#927fc6",4:"#bc915a"}.get(cat,"#778ba0")
+            image.put(color,to=(6,5,26,27))
+            image.put("#192c42",to=(8,7,24,25))
+            for y in (11,15,19):
+                image.put(color,to=(11,y,21,y+1))
+            self._photos[key]=image
+        return self._photos[key]
 
     # ------------------------------------------------------------------
     def path_for(self, type_id: int, size: int = 32) -> str:
@@ -88,7 +114,9 @@ class IconCache:
                 for _ in range(4):
                     threading.Thread(target=self._worker, daemon=True).start()
             for tid in type_ids:
-                key = (int(tid), size)
+                if str(tid) in self.index:
+                    continue
+                key = (int(tid), 32)
                 if key in self.pending or key in self._failed:
                     continue
                 try:
@@ -114,19 +142,23 @@ class IconCache:
         否则每行一次同步下载（单个超时 15 秒）会让主线程卡死几分钟（真实事故：
         拉到 4127 件库存后窗口「未响应」）。缺的图标交给后台 prefetch + 回填。
         """
-        key = (int(type_id), int(size))
-        cached = self._photos.get(key)
-        if cached is not None:
-            return cached
-        if not download and not self.has(type_id, size):
-            return None
-        path = self.download(type_id, size)
-        if not path:
-            return None
+        import tkinter as tk
+        digest = self.index.get(str(type_id))
+        key = digest or (int(type_id), 32)
+        if key in self._photos:
+            self._photos.move_to_end(key)
+            return self._photos[key]
         try:
-            import tkinter as tk
-            image = tk.PhotoImage(master=tkroot, file=path)
-        except Exception:
+            if digest:
+                image = tk.PhotoImage(master=tkroot, data=self.pack.read(digest), format="png")
+            else:
+                path = self.download(type_id,32) if download else self.path_for(type_id,32)
+                if not path or not os.path.isfile(path):
+                    return None
+                image = tk.PhotoImage(master=tkroot,file=path)
+        except (tk.TclError, OSError, KeyError, zipfile.BadZipFile):
             return None
         self._photos[key] = image
+        if len(self._photos)>2048:
+            self._photos.popitem(last=False)
         return image
