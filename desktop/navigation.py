@@ -29,6 +29,8 @@ class Navigation:
         tree.configure(yscrollcommand=sb.set)
         sb.pack(side="right",fill="y")
         tree.pack(fill="both",expand=True)
+        self.links["首页概览"]="home"
+        tree.insert("", "end",iid="home",text="首页概览")
         for group, keys in GROUPS.items():
             node = tree.insert("", "end", text=group, open=group in ("工业制造","物品数据库"))
             for key in keys:
@@ -37,7 +39,7 @@ class Navigation:
                 tree.insert(node,"end",iid=key,text=label)
         def select(event):
             selected = tree.selection()
-            if selected and selected[0] in self.links.values():
+            if selected and selected[0]!=self.route and selected[0] in self.links.values():
                 self.go(selected[0])
         tree.bind("<<TreeviewSelect>>",select)
         self.root.bind("<Alt-Left>",lambda e:self.back())
@@ -131,5 +133,5 @@ class Navigation:
         else:
             self.task_label.configure(text="就绪")
         self.cancel_button.configure(state="normal" if self.core.sde.busy() else "disabled")
-        self.root.after(300,self.tick)
+        self._tick_id=self.root.after(300,self.tick)
 

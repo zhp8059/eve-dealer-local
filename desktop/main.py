@@ -114,6 +114,7 @@ PRICE_SOURCE_CHOICES = (
 PRICE_SOURCE_LABEL_BY_CODE = dict((code, label) for code, label in PRICE_SOURCE_CHOICES)
 PRICE_SOURCE_CODE_BY_LABEL = dict((label, code) for code, label in PRICE_SOURCE_CHOICES)
 
+from app.dealer.dashboard import net_sale
 from desktop.navigation import Navigation
 
 class IndustrialApp(Navigation):
@@ -142,8 +143,16 @@ class IndustrialApp(Navigation):
         # tkinter 不是线程安全的：工作线程只往队列里投回调，主线程定时取出执行
         self._uiq = queue.Queue()
         self._icon_pending = {}          # size -> 待后台补齐的图标 id
-        self.root.after(30, self._pump_ui)
+        self._pump_id=self.root.after(30, self._pump_ui)
 
+        def cleanup(event):
+            if event.widget is root:
+                for key in ("_pump_id","_tick_id"):
+                    handle=getattr(self,key,None)
+                    if handle:
+                        try: root.after_cancel(handle)
+                        except tk.TclError: pass
+        root.bind("<Destroy>",cleanup,add="+")
         root.title("EVE工具集")
         icon_path = None
         for base in (cfgmod.ROOT, getattr(cfgmod, "BUNDLE", cfgmod.ROOT)):
@@ -164,6 +173,7 @@ class IndustrialApp(Navigation):
         self._build_status()
         self.load_roots()
         self.load_startup_state()
+        self.go("home")
 
     # ------------------------------------------------------------------
     def _build_toolbar(self):
@@ -243,6 +253,8 @@ class IndustrialApp(Navigation):
             panel = cls(self.module_content, self.core, self.config,
                         initial_character_id=self.current_character_id())
             self._module_panels[key] = panel
+        elif key=="home":
+            panel.refresh()
         for other_key, other in self._module_panels.items():
             if other_key == key:
                 continue
@@ -321,12 +333,15 @@ class IndustrialApp(Navigation):
 
         # --- 标签 1：物品列表（带本地图标）---
         list_tab = ttk.Frame(self.notebook)
-        self.title_label = ttk.Label(list_tab, text="选择左侧分组或按 Ctrl+F 搜索，选中物品后按 Enter 打开", padding=(2, 4))
+        list_header=ttk.Frame(list_tab)
+        list_header.pack(fill="x")
+        ttk.Button(list_header,text="收藏 / 取消收藏",command=self.favorite).pack(side="right")
+        self.title_label = ttk.Label(list_header, text="选择左侧分组或按 Ctrl+F 搜索，选中物品后按 Enter 打开", padding=(2, 4))
         self.title_label.pack(anchor="w")
         cols = ("group", "blueprint")
         self.items = ttk.Treeview(list_tab, columns=cols, show="tree headings", selectmode="browse")
         self.items.heading("#0", text="物品")
-        self.items.heading("group", text="蓝图原本")
+        self.items.heading("group", text="对应蓝图（配方）")
         self.items.heading("blueprint", text="类型")
         self.items.column("#0", width=280, anchor="w")
         self.items.column("group", width=260, anchor="w")
@@ -690,7 +705,7 @@ class IndustrialApp(Navigation):
         self.rank_tree = ttk.Treeview(rank_tab, columns=("cost", "value", "profit", "margin"),
                                       show="tree headings")
         self.rank_tree.heading("#0", text="产品")
-        for col, label in (("cost", "总成本"), ("value", "产值"),
+        for col, label in (("cost", "总成本"), ("value", "税费后收入"),
                            ("profit", "利润"), ("margin", "利润率")):
             self.rank_tree.heading(col, text=label)
             self.rank_tree.column(col, width=130, anchor="e")
@@ -1538,7 +1553,7 @@ class IndustrialApp(Navigation):
         except queue.Empty:
             pass
         try:
-            self.root.after(30, self._pump_ui)
+            self._pump_id=self.root.after(30, self._pump_ui)
         except tk.TclError:
             pass                                   # 窗口已关闭
 
@@ -1584,6 +1599,7 @@ class IndustrialApp(Navigation):
                 self.store.set_active(int(cid))
             except Exception as exc:
                 utils.log("设置活动角色失败：%s", exc)
+        if getattr(self,"route",None)=="home":self._module_panels["home"].refresh()
         self._calc_generation = getattr(self, "_calc_generation", 0)+1
         if hasattr(self,"plan_instance"):
             self.clear_instance()
@@ -2423,6 +2439,7 @@ class IndustrialApp(Navigation):
         do_refresh = bool(self.rank_refresh.get())
         self.rank_hint.configure(text="扫描中…")
         self._select_tab("利润排行")
+        payload=self._facility_payload()
         token = self.start_busy("利润排行：正在扫描候选…")
 
         def work():
@@ -2462,7 +2479,7 @@ class IndustrialApp(Navigation):
                     material_ids += [m["type_id"] for m in body.get("materials") or []]
                     product_ids += [p["type_id"] for p in body.get("products") or []]
                 ctx = self.core.build_calc_context(
-                    self._facility_payload(), "manufacturing",
+                    payload, "manufacturing",
                     material_ids + product_ids, product_ids, self.config,
                     [self.store.type_by_id(i) for i in product_ids])
                 out = []
@@ -2476,7 +2493,8 @@ class IndustrialApp(Navigation):
                     except Exception:
                         continue
                     cost = float(r.get("total_cost") or 0)
-                    value = float(r.get("estimated_item_value") or 0)
+                    value = net_sale(r,ctx,self.config)
+                    if value is None:continue
                     profit = value - cost
                     row = dict(self.store.q1("SELECT name FROM types WHERE type_id=?", (tid,)) or {})
                     out.append((row.get("name") or str(tid), cost, value, profit,
@@ -2488,6 +2506,10 @@ class IndustrialApp(Navigation):
                 # 排序（效果类断言会检查单调性）
                 idx = {"利润率": 4, "利润": 3, "成本": 1}.get(sort_key, 4)
                 out.sort(key=lambda x: x[idx], reverse=True)
+                if not getattr(self,"testing",False):
+                    self.store.kv_set("last_industry_scan",{
+                        "label":time.strftime("%m-%d %H:%M")+f" · ME {me:g} / TE {te:g} · 单流程，按配置价源扣销售税与中介费，未计运输",
+                        "rows":sorted([x for x in out if x[3]>0],key=lambda x:-x[3])[:10]})
 
                 def fill():
                     self.rank_tree.delete(*self.rank_tree.get_children())
@@ -2503,8 +2525,8 @@ class IndustrialApp(Navigation):
                 self._ui(fill)
             except Exception as exc:
                 utils.log("利润排行扫描失败：%s", exc)
-                self._ui(lambda: (self.rank_hint.configure(
-                    text="扫描失败：%s" % str(exc)[:70]),
+                self._ui(lambda err=str(exc): (self.rank_hint.configure(
+                    text="扫描失败：%s" % err[:70]),
                     self.stop_busy(token=token)))
 
         threading.Thread(target=work, daemon=True).start()
@@ -2534,6 +2556,7 @@ class IndustrialApp(Navigation):
             return
         self.rank_hint.configure(text="计算中…（%d 个）" % len(rows))
         self._select_tab("利润排行")
+        payload=self._facility_payload()
         token = self.start_busy("利润排行：正在分析当前物品…")
 
         def isk(v):
@@ -2551,7 +2574,7 @@ class IndustrialApp(Navigation):
                 if not bp:
                     continue
                 try:
-                    ctx = self._context_for(bp)
+                    ctx = self._context_for(bp,payload=payload)
                     res = industry.product_breakdown(
                         self.store, int(bp), "manufacturing", 10, 20, 1,
                         ctx["prices"], ctx["market"], self.config, ctx["bonuses"],
@@ -2560,7 +2583,8 @@ class IndustrialApp(Navigation):
                 except Exception:
                     continue
                 cost = float(res.get("total_cost") or 0)
-                value = float(res.get("estimated_item_value") or 0)
+                value = net_sale(res,ctx,self.config)
+                if value is None:continue
                 profit = value - cost
                 out.append((name.get("name") or str(type_id), cost, value, profit,
                             (profit / cost * 100.0) if cost else 0.0))
@@ -3150,7 +3174,25 @@ class IndustrialApp(Navigation):
         except ValueError:
             return None
 
+    def favorite(self):
+        tid=self.current_type_id()
+        if not tid:
+            self.status.set("请先选择物品")
+            return
+        ids=self.store.kv_get("favorite_ids",[]) or []
+        if tid in ids:
+            ids.remove(tid)
+            self.status.set("已取消收藏")
+        else:
+            ids.insert(0,tid)
+            self.status.set("已添加到首页收藏")
+        self.store.kv_set("favorite_ids",ids)
+
     def on_item_activate(self, _event=None):
+        tid=self.current_type_id()
+        if tid:
+            recent=self.store.kv_get("recent_types",[]) or []
+            self.store.kv_set("recent_types",([tid]+[i for i in recent if i!=tid])[:30])
         self._select_tab("蓝图计算")      # 双击 → 切到「蓝图计算」
         self.recalculate()
 
@@ -4814,6 +4856,7 @@ def main(argv=None) -> int:
             pass
         return 2
     if args.self_test:
+        app.testing=True
         code = app.self_test()
         root.destroy()
         return code

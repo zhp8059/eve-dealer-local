@@ -7,6 +7,7 @@ class Batch(DealerWindow):
     def __init__(self,parent,core,config,initial_character_id=None):
         super().__init__(parent,core,config,"批量采购",initial_character_id)
         self.add_status_bar(self)
+        self.profit=None
         self.plans=[]
         self.lines=[]
         self.serial=0
@@ -40,6 +41,7 @@ class Batch(DealerWindow):
         self.scopes["values"]=["不抵扣"]+[r["scope"] for r in self.store.q("SELECT DISTINCT scope FROM assets ORDER BY scope")]
 
     def invalidate(self):
+        self.profit=None
         self.serial+=1
         self.table.delete(*self.table.get_children())
         self.lines=[]
@@ -75,6 +77,7 @@ class Batch(DealerWindow):
             if r["missing"]:
                 self.label.configure(text="缺少报价，暂停利润估算 · "+", ".join(r["names"].get(t) or str(t) for t in sorted(r["missing"])[:8]))
                 return
+            self.profit=r["profit"]
             hourly=f'{r["hourly"]:,.0f}' if r["hourly"] is not None else "—"
             roi=f'{r["roi"]:.1%}' if r["roi"] is not None else "—"
             self.label.configure(text=f'现金需求 {r["cash"]:,.0f}    库存机会成本 {r["cost"]-r["cash"]:,.0f}    工单 {r["job"]:,.0f}    销售费用 {r["tax"]:,.0f}\n预计净利 {r["profit"]:,.0f}    ROI {roi}    每槽时 {hourly}    保本销售额 {r["breakeven"]:,.0f}    缓存星域 {r["region"]}',
