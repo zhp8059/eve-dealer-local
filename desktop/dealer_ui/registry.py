@@ -91,3 +91,5 @@ MODULES.extend([
 ])
 
 MODULES.append({"key":"batch","label":"批量采购","module":"desktop.dealer_ui.batch","class":"Batch"})
+
+MODULES.append({"key":"routes","label":"跨星域机会","module":"desktop.dealer_ui.routes","class":"Routes"})
