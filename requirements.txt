@@ -1,0 +1,2 @@
+# Desktop native SSO callback certificate generation (per-install keypair)
+cryptography>=41.0
