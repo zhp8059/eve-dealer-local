@@ -102,13 +102,13 @@ public partial class Shell
         try
         {
             var rows=await Task.Run(()=>Holding.Read(file));
-            if(IsVisible) HoldingsWindow(rows).ShowDialog();
+            if(IsVisible) HoldingsWindow(rows,file).ShowDialog();
         }
         catch(Exception ex){MessageBox.Show(this,"读取失败，请选择完整旧库。\n"+ex.Message,"蓝图与资产");}
         finally{HoldingsButton.IsEnabled=true;}
     }
 
-    internal Window HoldingsWindow(List<Holding> rows)
+    internal Window HoldingsWindow(List<Holding> rows,string? file=null)
     {
         var panel=new DockPanel{Margin=new Thickness(18)};
         var win=new Window{Owner=this,Title="蓝图库与库存  ·  本地只读快照",Content=panel,
@@ -146,6 +146,12 @@ public partial class Shell
         grid.SelectionChanged+=(_,_)=>detail.Text=grid.SelectedItem is Holding h?$"{h.Name}  ·  {h.Scope}  ·  #{h.Id}\n{h.Place}":"";
         panel.Children.Add(grid);
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(130)};
+        var calculate=new Button{Content="用选中蓝图计算",Padding=new Thickness(8),IsEnabled=false};
+        filters.Children.Add(calculate);
+        grid.SelectionChanged+=(_,_)=>calculate.IsEnabled=file!=null && grid.SelectedItem is Holding {Kind:"原图 BPO" or "拷贝 BPC"};
+        calculate.Click+=(_,_)=>{
+            if(file!=null && grid.SelectedItem is Holding selected) MaterialWindow(win,file,selected).ShowDialog();
+        };
         void Apply()
         {
             timer.Stop();

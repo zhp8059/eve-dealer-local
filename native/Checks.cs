@@ -32,6 +32,9 @@ internal static class Checks
                 try{await Login.Verify(jwt,"other",[key]);}catch(InvalidOperationException){rejected=true;}
                 Require(rejected,"audience");
                 List<Holding> holdings=[];
+                Require(Materials.Quantity(32000,1,0,0.9702m,false)==31047 &&
+                    Materials.Quantity(1,12,10,0.9m,false)==12 &&
+                    Materials.Quantity(100,1,10,1,true)==100,"material rounding");
                 var item = new Item(34,"三钛合金","Tritanium","矿物",1);
                 var p = new Limits(100,5,0,0,0);
                 var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
@@ -103,6 +106,14 @@ internal static class Checks
                         Require(holdings.Any(h=>h.Scope=="char:2" && h.Id==30 && h.Runs==7 &&
                             h.Job=="无已知占用" && h.Matches("#77")),"scope location");
                         Require(holdings.Any(h=>h.Owner=="军团 · X" && h.Place.Contains("循环")),"cycle");
+                        bool blocked=false;
+                        try{Materials.Read(file,2,1,5,1,false,holdings.Single(h=>h.Id==31));}
+                        catch(InvalidOperationException ex){blocked=ex.Message.Contains("拷贝");}
+                        Require(blocked,"exhausted copy");
+                        blocked=false;
+                        try{Materials.Read(file,2,1,10,1,false,original);}
+                        catch(InvalidOperationException ex){blocked=ex.Message.Contains("未交付");}
+                        Require(blocked,"occupied blueprint");
                         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                         svc.Save(file,1,now,1,new(){[1]=new(34,false,1,5,1)});
                         svc.Save(file,2,now,1,new(){[2]=new(34,true,5,5,1)});
@@ -142,6 +153,14 @@ internal static class Checks
                 if (args.Length>1)
                 {
                     await w.LoadData(args[1]);
+                    Require(Materials.Summary([new(1,"A",1,2,5m),new(2,"B",1,1,null)]).Contains("无法估算总额"),"missing price");
+                    var inputs=Materials.Read(args[1],681,2,10,1,false,null);
+                    Require(inputs.Any(m=>m.Id==38 && m.Needed==155),"real recipe");
+                    var calc=w.MaterialWindow(w,args[1],null);
+                    calc.ShowInTaskbar=false;
+                    calc.Opacity=0;
+                    calc.Show();
+                    calc.Close();
                     w.Market.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     await w.Compute();
                     if (w.Status.Text.Contains("已过期")) Require(w.Table.Items.Count==0,"old quotes");
