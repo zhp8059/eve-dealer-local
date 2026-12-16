@@ -636,6 +636,15 @@ class IndustrialApp(Navigation):
         ttk.Label(pbar, text="最大层数").pack(side="left")
         self.plan_depth = tk.StringVar(value="3")
         ttk.Entry(pbar, textvariable=self.plan_depth, width=5).pack(side="left", padx=(2, 0))
+        self._plan_serial=0
+        self.plan_instance=None
+        inst=ttk.Frame(plan_tab)
+        inst.pack(fill="x")
+        ttk.Button(inst,text="选择实物蓝图",command=lambda:self.go("instances")).pack(side="left")
+        ttk.Button(inst,text="解除指定",command=self.clear_instance).pack(side="left")
+        self.instance_label=ttk.Label(inst,text="未指定实物")
+        self.instance_label.pack(side="left",padx=6)
+        self.plan_target_box.bind("<<ComboboxSelected>>",lambda _:self.clear_instance())
         self.plan_summary = ttk.Label(plan_tab, text="", justify="left")
         self.plan_summary.pack(anchor="w", pady=(4, 6))
         self.plan_tree = ttk.Treeview(plan_tab, columns=("need", "buy"), show="tree headings")
@@ -1574,6 +1583,7 @@ class IndustrialApp(Navigation):
             except Exception as exc:
                 utils.log("设置活动角色失败：%s", exc)
         self._calc_generation += 1
+        self.clear_instance()
         self.load_data_views()
 
     def login_flow(self):
@@ -2187,13 +2197,13 @@ class IndustrialApp(Navigation):
     # ------------------------------------------------------------------
     # 生产规划 / 利润排行
     # ------------------------------------------------------------------
-    def _context_for(self, blueprint_id, activity="manufacturing"):
+    def _context_for(self, blueprint_id, activity="manufacturing", payload=None):
         """复用内核的上下文（价格/市场/设施/技能），与网页版同一条路。"""
         body = (self.store.blueprint_activities(int(blueprint_id)) or {}).get(activity) or {}
         material_ids = [m["type_id"] for m in body.get("materials") or []]
         product_ids = [p["type_id"] for p in body.get("products") or []]
         return self.core.build_calc_context(
-            self._facility_payload(), activity, material_ids + product_ids, product_ids,
+            self._facility_payload() if payload is None else payload, activity, material_ids + product_ids, product_ids,
             self.config,
             [self.store.type_by_id(i) for i in product_ids])
 
@@ -2209,6 +2219,7 @@ class IndustrialApp(Navigation):
             return {}
 
     def search_plan_targets(self):
+        self.clear_instance()
         """按名字搜索有制造配方的产品（目标产品的来源，不依赖物品列表）。"""
         q = (self.plan_target_query.get() or "").strip()
         sql = ("SELECT DISTINCT ap.product_type_id AS tid, t.name AS name"
@@ -2243,14 +2254,25 @@ class IndustrialApp(Navigation):
         label = self.plan_target.get()
         return (getattr(self, "_plan_targets", {}) or {}).get(label)
 
-    def build_plan(self):
+    def clear_instance(self):
+        self._plan_serial+=1
+        self.plan_instance=None
+        self.instance_label.configure(text="未指定实物")
+        self.plan_tree.delete(*self.plan_tree.get_children())
+        self.plan_summary.configure(text="")
+
+    def build_plan(self,sync=False):
+        self._plan_serial+=1
+        serial=self._plan_serial
+        self.plan_tree.delete(*self.plan_tree.get_children())
         # 优先用「目标产品」里选中的；没选就退回物品列表里选中的
-        type_id = self.plan_target_type_id() or self.current_type_id()
+        type_id = self.plan_instance[2] if self.plan_instance else self.plan_target_type_id() or self.current_type_id()
         if not type_id:
             self.plan_summary.configure(text="请在「目标产品」里搜索并选择，或在「物品」里选中一个物品")
             return
         try:
-            runs = max(1, int(float(self.plan_runs.get() or 1)))
+            runs = int(self.plan_runs.get() or 1)
+            if runs<1: raise ValueError
         except ValueError:
             self.status.set("流程数必须是整数")
             return
@@ -2267,23 +2289,42 @@ class IndustrialApp(Navigation):
         try:
             me = float(self.me_var.get() or 10)
             te = float(self.te_var.get() or 20)
-            ctx = self._context_for(bp)
-            try:
-                depth = max(1, int(float(getattr(self, "plan_depth", None).get() or 3)))
-            except (ValueError, AttributeError):
-                depth = 3
-            plan = planner.multi_level(
-                self.store, root_blueprint_type_id=int(bp), runs=runs, me=me, te=te,
-                max_depth=depth,
-                config=self.config, prices=ctx["prices"], market=ctx["market"],
-                bonuses=ctx["bonuses"], inventory=ctx["inventory"],
-                skill_levels=ctx["skill_levels"], cost_index=ctx["cost_index"],
-                blueprint_levels=(self._blueprint_levels()
-                                  if self.config.get("use_my_blueprints") else None))
+            levels=self._blueprint_levels() if self.config.get("use_my_blueprints") else {}
+            if self.plan_instance:
+                from app.holdings import check_plan
+                me,te=check_plan(self.store,self.plan_instance[:2],bp,runs)
+                levels[bp]=(me,te)
+            payload=self._facility_payload()
+            depth=max(1,int(self.plan_depth.get() or 3))
         except Exception as exc:
-            self.plan_summary.configure(text="生成计划失败：%s" % exc)
+            self.plan_summary.configure(text="生成计划失败：%s"%exc)
             return
-        self.render_plan(plan, name)
+
+        def compute():
+            ctx=self._context_for(bp,payload=payload)
+            return planner.multi_level(
+                self.store, root_blueprint_type_id=int(bp), runs=runs, me=me, te=te,
+                max_depth=depth,config=self.config,prices=ctx["prices"],market=ctx["market"],
+                bonuses=ctx["bonuses"],inventory=ctx["inventory"],skill_levels=ctx["skill_levels"],
+                cost_index=ctx["cost_index"],blueprint_levels=levels)
+        if sync:
+            self.render_plan(compute(),name)
+            return
+        token=self.start_busy("规划 · "+name)
+        self.plan_summary.configure(text="正在计算："+name)
+        def finish(result,error):
+            self.stop_busy(token=token)
+            if serial!=self._plan_serial:return
+            if error:self.plan_summary.configure(text="生成计划失败："+error)
+            else:self.render_plan(result,name)
+        def work():
+            try:
+                result=compute()
+            except Exception as exc:
+                self._ui(lambda error=str(exc):finish(None,error))
+            else:
+                self._ui(lambda:finish(result,None))
+        threading.Thread(target=work,daemon=True).start()
 
     def render_plan(self, plan, name):
         if not plan.get("ok"):
@@ -3954,7 +3995,7 @@ class IndustrialApp(Navigation):
             return problems
         self.items.selection_set(self.items.get_children()[0])
         self.items.focus(self.items.get_children()[0])
-        self.build_plan()
+        self.build_plan(sync=True)
         rows = len(self.plan_tree.get_children())
         msg = self.plan_summary.cget("text")
         if rows:

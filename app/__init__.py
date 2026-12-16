@@ -4,6 +4,6 @@
 零第三方依赖：仅使用 Python 标准库和 Tkinter。
 """
 
-__version__ = "1.16.0"
+__version__ = "1.17.0"
 APP_NAME = "EVE工具集"
 APP_ID = "eve-dealer-local"

@@ -6,9 +6,9 @@ from desktop.dealer_ui.registry import MODULES
 
 GROUPS = {
     "物品数据库": ["物品"],
-    "工业制造": ["蓝图计算","blueprint-library","研究模拟","生产规划","工业项目","refining","planets"],
+    "工业制造": ["蓝图计算","blueprint-library","instances","研究模拟","生产规划","工业项目","refining","planets"],
     "市场贸易": ["product-analysis","利润排行","价格对比","appraisal","contracts","lp-store","macro-economy","custom-prices"],
-    "资产管理": ["库存","asset-wealth"],
+    "资产管理": ["库存","locations","asset-wealth"],
     "角色管理": ["character-profile"],
     "军团管理": ["corp-director"],
     "数据中心": ["设置","secretary"],
