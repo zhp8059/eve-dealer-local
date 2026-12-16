@@ -114,17 +114,9 @@ PRICE_SOURCE_CHOICES = (
 PRICE_SOURCE_LABEL_BY_CODE = dict((code, label) for code, label in PRICE_SOURCE_CHOICES)
 PRICE_SOURCE_CODE_BY_LABEL = dict((label, code) for code, label in PRICE_SOURCE_CHOICES)
 
-MODULE_GROUPS = (
-    ("资产与交易", ("asset-wealth", "product-analysis", "contracts",
-                    "lp-store", "refining", "appraisal")),
-    ("工业与规划", ("blueprint-library", "macro-economy",
-                    "custom-prices", "planets")),
-    ("角色与军团", ("character-profile", "corp-director")),
-    ("帮助", ("secretary",)),
-)
+from desktop.navigation import Navigation
 
-
-class IndustrialApp:
+class IndustrialApp(Navigation):
     """主窗口：左侧市场分组树 + 右侧物品列表（与游戏一致的浏览方式）。"""
 
     def __init__(self, root: tk.Tk, config: dict, core: Core = None):
@@ -179,12 +171,10 @@ class IndustrialApp:
         bar.pack(side="top", fill="x")
         ttk.Label(bar, text="EVE工具集", font=("Microsoft YaHei UI", 12, "bold")).pack(side="left")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
-        self.module_btn = ttk.Menubutton(bar, text="功能模块")
-        self.module_menu = tk.Menu(self.module_btn, tearoff=0)
-        self.module_btn.configure(menu=self.module_menu)
-        self._build_module_menu()
-        self.module_btn.pack(side="left", padx=(0, 8))
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
+        self.search_bar = ttk.Frame(bar)
+        self.search_bar.pack(side="left",fill="x",expand=True,padx=6)
+        self.dark = tk.BooleanVar(value=self.store.kv_get("dark_ui") is not False)
+        ttk.Checkbutton(bar,text="深色",variable=self.dark,command=lambda:self.theme(self.dark.get())).pack(side="right")
         self.char_var = tk.StringVar(value="（未登录）")
         self.char_box = ttk.Combobox(bar, textvariable=self.char_var, width=20, state="readonly")
         self.char_box.pack(side="left")
@@ -192,30 +182,20 @@ class IndustrialApp:
         self.login_btn = ttk.Button(bar, text="登录 EVE", command=self.login_flow)
         self.login_btn.pack(side="left", padx=4)
         ttk.Button(bar, text="刷新数据", command=self.refresh_data).pack(side="left")
-        self.version_label = ttk.Label(bar, text="", foreground="#666")
+        self.version_label = ttk.Label(bar, text="", foreground="#8295a9")
         self.version_label.pack(side="right")
         # 顶部共享进度条：所有 ESI 拉取、数据刷新和扫描共用这一条
-        self.toolbar_progress = ttk.Progressbar(
-            bar, mode="determinate", maximum=100, value=0, length=220)
-        self.toolbar_progress.pack(side="right", padx=(0, 12))
-        self.busy_bar = self.toolbar_progress
+        strip=ttk.Frame(self.root,padding=(10,4))
+        strip.pack(side="bottom",fill="x")
+        self.cancel_button=ttk.Button(strip,text="取消 SDE",command=self.cancel_sde)
+        self.cancel_button.pack(side="right")
+        self.task_label=ttk.Label(strip,text="就绪",font=("Microsoft YaHei UI",10,"bold"))
+        self.task_label.pack(side="left",padx=8)
+        self.toolbar_progress=self.busy_bar=ttk.Progressbar(strip,length=250)
+        self.busy_bar.pack(side="right",padx=8,expand=True,fill="x")
+        self.tick()
         from app import __version__
         self.version_label.configure(text="v" + __version__)
-
-    def _build_module_menu(self):
-        """把已实现的商人功能模块挂到工具栏的「功能模块」菜单上。"""
-        try:
-            from desktop.dealer_ui.registry import MODULES
-        except Exception as exc:
-            self.module_menu.add_command(label="模块加载失败：%s" % exc, state="disabled")
-            return
-        if not MODULES:
-            self.module_menu.add_command(label="（暂无已实现模块）", state="disabled")
-            return
-        for entry in MODULES:
-            self.module_menu.add_command(
-                label=entry.get("label") or entry.get("key"),
-                command=lambda key=entry.get("key"): self.open_module(key))
 
     def open_module(self, key):
         """在主窗口的功能模块页显示一个模块（不弹出独立窗口）。"""
@@ -233,7 +213,7 @@ class IndustrialApp:
                 self._build_module_tab()
             self.notebook.select(self.module_tab)
             self._show_module(key)
-            self._select_module_tree(key)
+
         except Exception as exc:
             messagebox.showerror("打开模块失败", str(exc))
 
@@ -242,97 +222,9 @@ class IndustrialApp:
         tab = ttk.Frame(self.notebook)
         self.module_tab = tab
         self.notebook.add(tab, text="功能模块")
-        paned = ttk.Panedwindow(tab, orient="horizontal")
-        paned.pack(fill="both", expand=True)
-        nav = ttk.Frame(paned, padding=(4, 4, 4, 4), width=180)
-        content = ttk.Frame(paned)
-        paned.add(nav, weight=1)
-        paned.add(content, weight=5)
-        ttk.Label(nav, text="功能模块",
-                  font=("Microsoft YaHei UI", 10, "bold")).pack(
-            anchor="w", padx=4, pady=(2, 4))
-        ttk.Label(nav, text="模块在主窗口内打开", foreground="#888").pack(
-            anchor="w", padx=4, pady=(0, 4))
-        nav_body = ttk.Frame(nav)
-        nav_body.pack(fill="both", expand=True)
-        self.module_tree = ttk.Treeview(nav_body, show="tree", selectmode="browse")
-        self.module_tree.column("#0", width=170, anchor="w")
-        yv = ttk.Scrollbar(nav_body, orient="vertical", command=self.module_tree.yview)
-        self.module_tree.configure(yscrollcommand=yv.set)
-        self.module_tree.pack(side="left", fill="both", expand=True)
-        yv.pack(side="right", fill="y")
-        self.module_tree.bind("<<TreeviewSelect>>", self._on_module_tree_select)
-        self.module_content = content
-        self._module_panels = {}
-        self._module_keys_by_iid = {}
-        self._module_selecting = False
-        self._current_module = None
-        self.module_placeholder = ttk.Label(
-            content, text="请从左侧选择一个功能模块",
-            foreground="#777", anchor="center", justify="center")
-        self.module_placeholder.pack(fill="both", expand=True)
-        try:
-            from desktop.dealer_ui.registry import MODULES
-        except Exception as exc:
-            self.module_tree.insert("", "end", text="模块加载失败：%s" % exc)
-            return
-        by_key = {entry.get("key"): entry for entry in MODULES}
-        used = set()
-        for index, (group, keys) in enumerate(MODULE_GROUPS):
-            present = [by_key[key] for key in keys if key in by_key]
-            if not present:
-                continue
-            group_iid = "grp:%d" % index
-            self.module_tree.insert("", "end", iid=group_iid, text=group, open=True)
-            for entry in present:
-                key = entry.get("key")
-                iid = "mod:%s" % key
-                self._module_keys_by_iid[iid] = key
-                self.module_tree.insert(
-                    group_iid, "end", iid=iid,
-                    text=entry.get("label") or key)
-                used.add(key)
-        remaining = [entry for entry in MODULES if entry.get("key") not in used]
-        if remaining:
-            group_iid = "grp:other"
-            self.module_tree.insert("", "end", iid=group_iid, text="其他", open=True)
-            for entry in remaining:
-                key = entry.get("key")
-                iid = "mod:%s" % key
-                self._module_keys_by_iid[iid] = key
-                self.module_tree.insert(
-                    group_iid, "end", iid=iid,
-                    text=entry.get("label") or key)
-
-    def _select_module_tree(self, key):
-        if not hasattr(self, "module_tree"):
-            return
-        iid = "mod:%s" % key
-        if not self.module_tree.exists(iid):
-            return
-        self._module_selecting = True
-        try:
-            self.module_tree.selection_set(iid)
-            self.module_tree.focus(iid)
-            self.module_tree.see(iid)
-        except tk.TclError:
-            pass
-        finally:
-            self._module_selecting = False
-
-    def _on_module_tree_select(self, _event=None):
-        if getattr(self, "_module_selecting", False):
-            return
-        selected = self.module_tree.selection()
-        if not selected:
-            return
-        key = self._module_keys_by_iid.get(selected[0])
-        if not key:
-            return
-        try:
-            self._show_module(key)
-        except Exception as exc:
-            messagebox.showerror("打开模块失败", str(exc))
+        self.module_content = ttk.Frame(tab)
+        self.module_content.pack(fill="both",expand=True)
+        self.module_placeholder = ttk.Label(self.module_content)
 
     def _show_module(self, key):
         try:
@@ -367,13 +259,14 @@ class IndustrialApp:
         self.status.set("功能模块：%s" % (entry.get("label") or key))
 
     def _build_body(self):
+        self.routes(self.root)
         body = ttk.Panedwindow(self.root, orient="horizontal")
         body.pack(fill="both", expand=True, padx=8, pady=(0, 4))
 
         # 左：市场分组树
         left = ttk.Frame(body)
         ttk.Label(left, text="市场目录    ·    Ctrl+F 搜索中英文", padding=(2, 4)).pack(anchor="w")
-        search_row = ttk.Frame(left)
+        search_row = self.search_bar
         search_row.pack(fill="x", pady=(0, 4))
         self.item_search = tk.StringVar(value="")
         self.item_search_entry = ttk.Entry(search_row, textvariable=self.item_search)
@@ -422,7 +315,8 @@ class IndustrialApp:
             style.configure("Treeview", rowheight=36)
         except Exception:
             pass
-        self.notebook = ttk.Notebook(right)
+        style.layout("Workspace.TNotebook.Tab", [])
+        self.notebook = ttk.Notebook(right,style="Workspace.TNotebook")
         self.notebook.pack(fill="both", expand=True)
 
         # --- 标签 1：物品列表（带本地图标）---
@@ -1049,12 +943,22 @@ class IndustrialApp:
             pass
 
         body.add(right, weight=3)
+        def switched(event):
+            name=self.notebook.tab(self.notebook.select(),"text")
+            if name=="物品" and str(left) not in body.panes():
+                body.insert(0,left,weight=1)
+            elif name!="物品" and str(left) in body.panes():
+                body.forget(left)
+            if name!="功能模块":
+                self.mark_route(name)
+        self.notebook.bind("<<NotebookTabChanged>>",switched)
+        self.theme(self.dark.get())
 
     def _build_status(self):
         self.status = tk.StringVar(value="就绪")
         bar = ttk.Frame(self.root, padding=(8, 3))
         bar.pack(side="bottom", fill="x")
-        ttk.Label(bar, textvariable=self.status, foreground="#555").pack(side="left")
+        ttk.Label(bar, textvariable=self.status, foreground="#8295a9").pack(side="left")
         self.db_label = ttk.Label(bar, text="", foreground="#888")
         self.db_label.pack(side="right")
         ok, msg = self.store.integrity
@@ -1172,6 +1076,9 @@ class IndustrialApp:
     def search_items(self, _event=None):
         """物品列表搜索：支持中文名和英文名，结果填到右侧「物品」标签。"""
         query = (self.item_search.get() or "").strip()
+        if query in self.links:
+            self.go(self.links[query])
+            return
         if not query:
             self.clear_item_search()
             return
@@ -1564,7 +1471,7 @@ class IndustrialApp:
         """
         self._progress_seq += 1
         token = self._progress_seq
-        job = {"token": token, "text": text or "", "maximum": maximum,
+        job = {"start": time.monotonic(), "token": token, "text": text or "", "maximum": maximum,
                "value": value}
         self._progress_jobs.append(job)
         self._progress_apply()
@@ -2187,7 +2094,7 @@ class IndustrialApp:
         def work():
             try:
                 result = self.core.sde.update(force=force)
-                msg = "SDE 完成：%s" % (result.get("message") or result.get("build")
+                msg = ("SDE 完成：%s" if result.get("ok") else "SDE 失败：%s") % (result.get("message") or result.get("build")
                                        or result.get("imported") or "已更新")
             except Exception as exc:
                 msg = "SDE 失败：%s" % exc
@@ -2195,12 +2102,16 @@ class IndustrialApp:
 
         threading.Thread(target=work, daemon=True).start()
 
+        self._poll_sde(token)
+
+    def _poll_sde(self,token):
         def poll():
             try:
                 p = self.core.sde.progress() or {}
                 pct = p.get("percent")
                 if pct is not None:
                     self.sde_bar.configure(value=float(pct))
+                    self.set_progress(token,int(pct),100,p.get("message"))
                 if p.get("message"):
                     self.status.set("SDE：%s" % p["message"])
             except Exception:
@@ -2234,6 +2145,8 @@ class IndustrialApp:
             self._ui(lambda: (self.stop_busy(msg, token=token), self.refresh_after_sde()))
 
         threading.Thread(target=work, daemon=True).start()
+
+        self._poll_sde(token)
 
     def cancel_sde(self):
         try:
