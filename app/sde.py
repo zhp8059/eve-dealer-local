@@ -245,8 +245,9 @@ class SDE:
         with urllib.request.urlopen(req, timeout=180) as resp:
             total = utils.as_int(resp.headers.get("Content-Length"), 0)
             done = 0
-            with open(dest, "wb") as fh:
+            with open(dest + ".part", "wb") as fh:
                 while True:
+                    if self._cancel: raise InterruptedError("下载已取消")
                     chunk = resp.read(1 << 20)
                     if not chunk:
                         break
@@ -258,6 +259,14 @@ class SDE:
                               message="正在下载 SDE",
                               detail="%s / %s  (%.1f MB/s)" % (
                                   utils.size_human(done), utils.size_human(total), speed))
+        if total and done != total:
+            raise IOError("下载不完整")
+        with zipfile.ZipFile(dest + ".part") as archive:
+            if archive.testzip() or not any(n.endswith("types.jsonl") for n in archive.namelist()):
+                raise ValueError("SDE 文件校验失败")
+        if self._cancel:
+            raise InterruptedError("已取消")
+        os.replace(dest + ".part", dest)
         self._set(stage="download", percent=100, message="SDE 下载完成",
                   detail=utils.size_human(os.path.getsize(dest)))
         return dest
@@ -650,6 +659,8 @@ class SDE:
                 latest = self.latest_build()
             except Exception as exc:
                 utils.log("查询 SDE 最新版本失败：%r", exc)
+            if not force and not latest.get("build_number") and self.store.sde_ready():
+                raise RuntimeError("无法确认官方版本，继续使用本地 SDE")
             self._set(build=latest)
             if (not force and latest.get("build_number")
                     and local.get("build_number") == latest.get("build_number")

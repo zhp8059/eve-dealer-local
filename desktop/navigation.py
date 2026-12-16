@@ -132,6 +132,6 @@ class Navigation:
             self.task_label.configure(text=f"{label}    已用 {elapsed:.0f} 秒")
         else:
             self.task_label.configure(text="就绪")
-        self.cancel_button.configure(state="normal" if self.core.sde.busy() else "disabled")
+        self.cancel_button.configure(state="normal" if self.core.sde.busy() or getattr(self,"sync_job",None) else "disabled")
         self._tick_id=self.root.after(300,self.tick)
 

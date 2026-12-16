@@ -8,7 +8,14 @@ def opportunities(store, origin, dest, cash, cargo, freight, slip, tax, watch=No
         raise ValueError("请选择两个不同的星域")
     if not all(math.isfinite(v) and v >= 0 for v in (cash,cargo,freight,slip,tax)) or slip>=1 or tax>=1:
         raise ValueError("请输入有效的非负参数，税率和滑点须小于 100%")
-    rows=store.q("""
+    source="market_stats"
+    if hasattr(store,'q1') and store.q1("SELECT COUNT(*) FROM hub_sync WHERE region IN (?,?)",(origin,dest))[0]==2:
+        source="""(SELECT region region_id,type_id,MAX(CASE WHEN buy THEN price END) buy,
+                  MIN(CASE WHEN NOT buy THEN price END) sell,
+                  SUM(CASE WHEN buy THEN qty END) buy_volume,SUM(CASE WHEN NOT buy THEN qty END) sell_volume,
+                  stamp updated_at,'空间站' source FROM hub_orders JOIN hub_sync USING(region)
+                  GROUP BY region,type_id)"""
+    rows=store.q(f"""
         WITH history AS (
           SELECT type_id, SUM(volume)/30.0 daily,
                  SUM(average*volume)/NULLIF(SUM(volume),0) avg_price
@@ -17,7 +24,7 @@ def opportunities(store, origin, dest, cash, cargo, freight, slip, tax, watch=No
         SELECT t.type_id,t.name,t.name_en,COALESCE(NULLIF(t.packaged_volume,0),t.volume) size,
                a.sell ask,b.buy bid,a.sell_volume supply,b.buy_volume demand,
                MIN(a.updated_at,b.updated_at) stamp,a.source src,b.source dst,h.daily,h.avg_price
-        FROM market_stats a JOIN market_stats b ON a.type_id=b.type_id JOIN types t ON t.type_id=a.type_id
+        FROM {source} a JOIN {source} b ON a.type_id=b.type_id JOIN types t ON t.type_id=a.type_id
         LEFT JOIN history h ON h.type_id=t.type_id
         WHERE a.region_id=? AND b.region_id=? AND a.sell>0 AND b.buy>0
           AND a.sell_volume>0 AND b.buy_volume>0""",(dest,origin,dest))

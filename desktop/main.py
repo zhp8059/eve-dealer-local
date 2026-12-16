@@ -197,7 +197,7 @@ class IndustrialApp(Navigation):
         # 顶部共享进度条：所有 ESI 拉取、数据刷新和扫描共用这一条
         strip=ttk.Frame(self.root,padding=(10,4))
         strip.pack(side="bottom",fill="x")
-        self.cancel_button=ttk.Button(strip,text="取消 SDE",command=self.cancel_sde)
+        self.cancel_button=ttk.Button(strip,text="取消同步",command=self.cancel_sde)
         self.cancel_button.pack(side="right")
         self.task_label=ttk.Label(strip,text="就绪",font=("Microsoft YaHei UI",10,"bold"))
         self.task_label.pack(side="left",padx=8)
@@ -985,6 +985,9 @@ class IndustrialApp(Navigation):
         bar = ttk.Frame(self.root, padding=(8, 3))
         bar.pack(side="bottom", fill="x")
         ttk.Label(bar, textvariable=self.status, foreground="#8295a9").pack(side="left")
+        self.sync_job = None
+        self.sync_errors = []
+        ttk.Button(bar,text="同步详情",command=self.sync_details).pack(side="right",before=bar.winfo_children()[0])
         self.db_label = ttk.Label(bar, text="", foreground="#888")
         self.db_label.pack(side="right")
         ok, msg = self.store.integrity
@@ -2184,7 +2187,82 @@ class IndustrialApp(Navigation):
 
         self._poll_sde(token)
 
+    def sync_details(self):
+        from app.hub_sync import HUBS
+        win = tk.Toplevel(self.root)
+        win.title("数据中心 · 公开行情")
+        pane = ttk.Frame(win,padding=14)
+        pane.pack(fill="both",expand=True)
+        active = tk.BooleanVar(value=self.store.kv_get("hub_auto",True))
+        ttk.Checkbutton(pane,text="启动检查 SDE，每 15 分钟检查路线行情",variable=active,
+                        command=lambda:self.store.kv_set("hub_auto",active.get())).pack(anchor="w")
+        label = ttk.Label(pane,wraplength=560,justify="left")
+        label.pack(pady=10,anchor="w")
+        def update():
+            lines = [self.sync_job.progress[0] if self.sync_job else "最近的同步结果"]
+            for r in self.store.q("SELECT * FROM hub_sync"):
+                lines.append("{} · {:,} 单 · {}".format(HUBS[r["region"]]["name"],r["orders"],
+                    time.strftime("%m-%d %H:%M",time.localtime(r["stamp"]))))
+            label.configure(text="\n".join(lines+self.sync_errors[:6]))
+            win.after(1000, update)
+        update()
+        ttk.Button(pane,text="检查 SDE 并刷新行情",command=lambda:self.sync_public(True,True)).pack(side="left")
+        ttk.Button(pane,text="取消同步",command=self.cancel_sde).pack(side="right")
+
+    def sync_public(self,startup=False,force=False):
+        from app.hub_sync import SyncCoordinator
+        if self.sync_job or self.core.sde.busy():
+            self.status.set("同步正在进行中")
+            return
+        job = self.sync_job = SyncCoordinator(self.core)
+        self.sync_errors = job.errors
+        token = self.start_busy("检查公开行情")
+        def poll():
+            if self.sync_job is not job:
+                return
+            name,n,total = job.progress
+            if job.stage=="SDE":
+                p=self.core.sde.progress()
+                name="SDE · "+str(p.get("message") or "检查版本")
+                n=p.get("percent") or 0
+                total=100 if n else None
+            self._progress_find(token)["maximum"]=total
+            self.set_progress(token,n,total,name)
+            self.root.after(300,poll)
+        def finish(changed):
+            self.sync_job=None
+            msg="同步已取消" if job.stop.is_set() else ("部分同步失败 · 查看同步详情" if job.errors else "公开数据已同步")
+            self.stop_busy(msg,token)
+            if changed:
+                self.refresh_after_sde()
+            self.refresh_settings_view(fetch_official=False)
+            for panel in self._module_panels.values():
+                if type(panel).__name__=="Routes": panel.scan()
+                if type(panel).__name__=="Dashboard": panel.refresh()
+            self.status.set(msg)
+        def work():
+            changed=False
+            try:
+                old=self.store.sde_build()
+                job.run(startup,force)
+                changed=old!=self.store.sde_build()
+            except Exception as exc:
+                job.errors.append(str(exc))
+            finally:
+                self._ui(lambda:finish(changed))
+        threading.Thread(target=work,daemon=True).start()
+        poll()
+
+    def auto_public(self,first=True):
+        if self.store.kv_get("hub_auto",True) and self.store.integrity[0]:
+            self.sync_public(first)
+        self.root.after(900000,lambda:self.auto_public(False))
+
     def cancel_sde(self):
+        if self.sync_job:
+            self.sync_job.cancel()
+            self.status.set("已请求取消同步")
+            return
         try:
             self.core.sde.cancel()
             self.status.set("已请求取消 SDE 任务")
@@ -4860,6 +4938,7 @@ def main(argv=None) -> int:
         code = app.self_test()
         root.destroy()
         return code
+    root.after(700,app.auto_public)
     root.mainloop()
     return 0
 

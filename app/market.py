@@ -45,6 +45,7 @@ class MarketData:
             return {"ok": False, "message": str(exc), **meta}
         rows = [(item.get("type_id"), item.get("adjusted_price"), item.get("average_price"))
                 for item in (data or []) if item.get("type_id")]
+        if not rows: raise ValueError("基础价格响应为空")
         self.store.put_prices(rows)
         meta = self.store.prices_meta()
         utils.log("调整价已更新：%s 条", len(rows))

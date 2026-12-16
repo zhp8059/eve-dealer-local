@@ -1,0 +1,58 @@
+name: Windows EXE release
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.event.deleted != true
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt "pyinstaller>=6.12,<7"
+      - name: Prepare release files
+        run: |
+          New-Item -ItemType Directory dist -Force | Out-Null
+          $version = python -c "import app;print(app.__version__)"
+          Add-Content app/__init__.py "`n__version__ = '$version+$env:GITHUB_RUN_NUMBER'"
+          "v$version+$env:GITHUB_RUN_NUMBER" | Set-Content dist/VERSION.txt
+          Copy-Item CHANGELOG.md,IconCoverage.json dist
+      - run: python -m PyInstaller --onefile --windowed --clean --name EVE-Dealer --icon app.ico --add-data "app.ico:." --collect-submodules desktop.dealer_ui --collect-submodules app.dealer desktop/main.py
+      - name: Test packaged application
+        run: |
+          $process = Start-Process .\dist\EVE-Dealer.exe -ArgumentList '--self-test' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "EXE self-test failed $($process.ExitCode)" }
+          (Get-FileHash dist/EVE-Dealer.exe).Hash.ToLower() + '  EVE-Dealer.exe' | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/EVE-Dealer.exe
+            dist/SHA256SUMS.txt
+            dist/VERSION.txt
+            dist/CHANGELOG.md
+            dist/IconCoverage.json
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Publish tested EXE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          tag="$(cat VERSION.txt)"
+          gh release create "$tag" EVE-Dealer.exe SHA256SUMS.txt CHANGELOG.md IconCoverage.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "EVE 工具集 · Windows x64 · $tag" --notes "分支 $GITHUB_REF_NAME · 提交 $GITHUB_SHA。下载 EVE-Dealer.exe 到可写文件夹运行，无需安装 Python。首次使用请导入 SDE。升级前请退出程序并备份 data 和 config.json。"

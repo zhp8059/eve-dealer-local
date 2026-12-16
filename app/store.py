@@ -231,6 +231,10 @@ CREATE TABLE IF NOT EXISTS prices (
     updated_at     INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS hub_orders(
+ region INTEGER, type_id INTEGER, buy INTEGER, price REAL, qty INTEGER, minimum INTEGER,
+ order_id INTEGER, PRIMARY KEY(region,type_id,buy,order_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS hub_sync(region INTEGER PRIMARY KEY, stamp INTEGER, pages INTEGER, orders INTEGER);
 CREATE TABLE IF NOT EXISTS market_stats (
     type_id     INTEGER,
     region_id   INTEGER,
