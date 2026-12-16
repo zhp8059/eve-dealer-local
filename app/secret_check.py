@@ -35,8 +35,8 @@ def encryption_info() -> dict:
                        "plaintext": "未加密（明文）"}.get(backend, backend)
     info["parseable"] = backend != "plaintext"
     info["warning"] = (None if backend != "plaintext"
-                       else "当前没有可用的加密后端，刷新令牌会以明文保存。"
-                            "请勿把 data 目录分享给他人，并检查 data 目录是否可写。")
+                       else "当前没有可用的加密后端；为避免令牌泄露，保存令牌将失败，不会自动降级为明文。"
+                            "请检查 data 目录权限或明确配置加密后端。")
     return info
 
 
@@ -52,7 +52,7 @@ def environment() -> dict:
         "python_path": sys.executable,
         "platform": platform.platform(),
         "openssl": openssl,
-        "dependencies": "仅使用 Python 标准库（无需 pip 安装）",
+        "dependencies": "Python 标准库 + cryptography（仅用于生成本机 SSO HTTPS 证书）",
     }
 
 

@@ -7,7 +7,7 @@
                          把 data/ 整个目录拷走也解不开 —— Windows 上的默认选择。
     enc:v2: + base64     AES-256-GCM。纯标准库实现（见 app/aesgcm.py），跨平台，
                          密钥来自「操作员口令」或自动生成的 data/token.key。
-    PLAIN1\\0 + 明文      仅在后端都不可用时兜底，并在界面上明确告警。
+    PLAIN1\\0 + 明文      仅在用户明确设置 token_encryption="none" 时使用。
 
 设计参考了 natemsz/evesynapse 的 auth_tokencrypt.go（Go）：
 
@@ -16,7 +16,7 @@
     * AAD 绑定「哪一行、哪一列」：character:<id>:<access|refresh>
       ⇒ 把 A 角色的令牌搬到 B 角色行、或把 refresh 当 access 用，都会解密失败
     * 信封带版本前缀，便于以后换格式
-    * 混淆/失败一律**报错**，绝不静默返回空串
+    * 加密失败一律**报错**，绝不静默降级为明文或返回空串
     * 绝不把令牌值写进日志
 
 与它的两点有意差异：
@@ -163,6 +163,7 @@ def _load_secret(create: bool = True) -> str:
         _EXPLICIT_KEY_ERROR = ""
         return env
 
+    _EXPLICIT_KEY_ERROR = ""
     secret = _read_secret_file()
     if len(secret) >= KEY_MIN_CHARS:
         return secret
@@ -297,8 +298,8 @@ def _dpapi_entropy(character_id, field) -> bytes:
 def seal(data: bytes, character_id=None, field: str = "refresh") -> bytes:
     """加密。返回带信封前缀的字节串。
 
-    只有「什么都没配、且密钥文件也建不出来」才会退化为明文（并在界面上告警）。
-    用户**显式**配置了口令却不可用时一律抛异常 —— 悄悄存明文是最糟的结果。
+    只有用户明确设置 token_encryption="none" 才允许明文；任何加密后端故障
+    都会失败关闭，避免令牌在调用方不知情时以明文落盘。
     """
     global _LAST_ERROR
     data = bytes(data)
@@ -311,7 +312,7 @@ def seal(data: bytes, character_id=None, field: str = "refresh") -> bytes:
         try:
             return DPAPI_MAGIC + _dpapi(True, data, _dpapi_entropy(character_id, field))
         except Exception as exc:
-            _LAST_ERROR = "DPAPI 加密失败，改用 AES-GCM：%r" % (exc,)
+            _LAST_ERROR = "DPAPI 加密失败，尝试 AES-GCM：%r" % (exc,)
             kind = "aes-gcm" if _load_secret(create=True) else "plaintext"
     if kind == "aes-gcm":
         try:
@@ -321,11 +322,15 @@ def seal(data: bytes, character_id=None, field: str = "refresh") -> bytes:
         except TokenKeyMissing:
             raise
         except Exception as exc:
-            _LAST_ERROR = "AES-GCM 加密失败，退化为明文：%r" % (exc,)
+            _LAST_ERROR = "AES-GCM 加密失败，已阻止明文写入：%r" % (exc,)
+            raise TokenKeyMissing(_LAST_ERROR) from exc
     if _EXPLICIT_KEY_ERROR:
         raise TokenKeyMissing(_EXPLICIT_KEY_ERROR)
-    _LAST_ERROR = _LAST_ERROR or "没有可用的加密后端"
-    return PLAIN_MAGIC + data
+    if str(_cfg().get("token_encryption") or "auto").lower() == "none":
+        _LAST_ERROR = "令牌加密已由用户配置明确关闭"
+        return PLAIN_MAGIC + data
+    _LAST_ERROR = _LAST_ERROR or "没有可用的加密后端；已阻止明文写入"
+    raise TokenKeyMissing(_LAST_ERROR)
 
 
 def unseal(blob, character_id=None, field: str = "refresh") -> bytes:
