@@ -40,6 +40,7 @@ class BlueprintLibraryWindow(DealerWindow):
 
         top = ttk.Frame(self, padding=(8, 2))
         top.pack(fill="x")
+        ttk.Button(top,text="原图 / 拷贝与位置",command=lambda:self._main_window().go("instances")).pack(side="left",padx=4)
         ttk.Label(top, text="搜索蓝图").pack(side="left")
         self.query_var = tk.StringVar()
         self.query_entry = ttk.Entry(top, textvariable=self.query_var, width=34)

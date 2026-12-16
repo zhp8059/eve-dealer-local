@@ -84,3 +84,8 @@ MODULES = [
         "class": "BlueprintLibraryWindow",
     },
 ]
+
+MODULES.extend([
+    dict(key="instances", label="蓝图实物明细", module="desktop.dealer_ui.holdings", **{"class":"Holdings"}),
+    dict(key="locations", label="资产定位", module="desktop.dealer_ui.holdings", **{"class":"Assets"}),
+])
