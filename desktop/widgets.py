@@ -99,7 +99,7 @@ class SortableTable:
         t=self.tree
         if t.identify_region(event.x,event.y)=="heading":
             key=t.column(t.identify_column(event.x),"id")
-            if key in self.names and not getattr(t,"custom_sort",False):
+            if (key in self.names or (key=="#0" and hasattr(t,"sort_model"))) and not getattr(t,"custom_sort",False):
                 self.sort(key,True)
                 return "break"
 

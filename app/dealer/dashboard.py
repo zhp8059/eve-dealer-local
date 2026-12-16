@@ -1,7 +1,6 @@
 """Read-only summaries for the desktop home screen."""
 from datetime import date, timedelta
 from .overview import overview
-from .routes import opportunities
 from app.industry import resolve_price
 
 
@@ -52,7 +51,21 @@ def summary(core):
     picks,why=trade.scan(db,p)
     a,b=trade.pair(db)
     route=f"{trade.HUBS[a]['name']} → {trade.HUBS[b]['name']} · {p['cash']:,.0f} ISK / {p['cargo']:,.0f} m³ · 运费 {p['freight']:g}/m³ · 滑点 {p['slip']:g}%"
-    return dict(total=sum(r["total_value"] for r in personal) if personal else None,
+    stamps=dict(db.q("SELECT region,stamp FROM hub_sync"))
+    import time
+    stamp=min(stamps.get(a,0),stamps.get(b,0))
+    orders={r[0]:r[1] for r in db.q("SELECT 'char:'||character_id, COUNT(*) FROM character_orders WHERE state='active' AND volume_remain>0 GROUP BY character_id")}
+    for row in rows:
+        row["open_orders"]=orders.get(row["scope"],0) if row["scope"].startswith("char:") else None
+    stagnant=[tuple(r) for r in db.q("""SELECT s.scope,coalesce(t.name,s.type_id),s.qty,(s.checked-s.changed)/86400
+        FROM stock_age s LEFT JOIN types t USING(type_id) WHERE checked-changed>=2592000 AND qty>0
+        ORDER BY checked-changed DESC LIMIT 500""")]
+    plans=[(key,db.kv_get(key)) for key, in db.q("SELECT k FROM kv WHERE k LIKE 'manifest/%' ORDER BY k DESC LIMIT 50")]
+    if not stamp or time.time()-stamp>900:
+        notes.append(("数据中心","路线行情待刷新","跨星域机会","—"))
+    else:
+        route+=" · ESI "+time.strftime("%m-%d %H:%M",time.localtime(stamp))
+    return dict(owners=rows,stagnant=stagnant,plans=plans,stamp=stamp,total=sum(r["total_value"] for r in personal) if personal else None,
                 cash=sum(wallets) if wallets else None,personal=len(personal),wallets=len(wallets),
                 running=sum(r["running"] for r in personal),notes=notes,series=series,
                 build=build.get("build_number"),rank=db.kv_get("last_industry_scan",{}) or {},

@@ -636,7 +636,9 @@ class IndustrialApp(Navigation):
         self.next_page.pack(side="left")
         self.inv_hint = ttk.Label(pager, text="")
         self.inv_hint.pack(side="left", padx=8)
+        self.inv_keys=[]
         self.inv_tree = ttk.Treeview(inv_tab, show="tree headings")
+        self.inv_tree.sort_model=self.inventory_sort
         ivs2 = ttk.Scrollbar(inv_tab, orient="vertical", command=self.inv_tree.yview)
         self.inv_tree.configure(yscrollcommand=ivs2.set)
         self.inv_tree.pack(side="left", fill="both", expand=True)
@@ -782,6 +784,7 @@ class IndustrialApp(Navigation):
                    command=self.rebuild_database).grid(row=row, column=0, sticky="w",
                                                        pady=(2, 12)); row += 1
 
+        ttk.Button(data_tab,text="自动同步与行情详情",command=self.sync_details).grid(row=3,column=0,sticky="w",pady=6)
         set_tab=section("市场")
         row=0
         ttk.Label(set_tab, text="市场与价源", font=("Microsoft YaHei UI", 10, "bold")).grid(
@@ -790,7 +793,7 @@ class IndustrialApp(Navigation):
         mkt_grid.grid(row=row, column=0, columnspan=3, sticky="w"); row += 1
         ttk.Label(mkt_grid, text="市场星域").grid(row=0, column=0, sticky="w", padx=(0, 4))
         self.region_var = tk.StringVar(value="")
-        self.region_box = ttk.Combobox(mkt_grid, textvariable=self.region_var, width=22,
+        self.region_box = ttk.Combobox(mkt_grid, textvariable=self.region_var, width=35,
                                        state="readonly")
         self.region_box.grid(row=0, column=1, sticky="w", padx=(0, 14))
         ttk.Label(mkt_grid, text="采购价来源").grid(row=0, column=2, sticky="w", padx=(0, 4))
@@ -828,7 +831,7 @@ class IndustrialApp(Navigation):
 
         set_tab=section("工业与发明")
         row=0
-        ttk.Label(set_tab, text="工业计算参数", font=("Microsoft YaHei UI", 10, "bold")).grid(
+        ttk.Label(set_tab, text="工业计算参数 · 可输入 4% 或 0.04", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
         param_grid = ttk.Frame(set_tab)
         param_grid.grid(row=row, column=0, columnspan=3, sticky="w"); row += 1
@@ -898,7 +901,7 @@ class IndustrialApp(Navigation):
         self.sde_info.grid(row=row, column=0, columnspan=3, sticky="w"); row += 1
         sde_btns = ttk.Frame(set_tab)
         sde_btns.grid(row=row, column=0, columnspan=3, sticky="w", pady=(2, 4)); row += 1
-        ttk.Button(sde_btns, text="下载并导入最新 SDE（约 95 MB）",
+        ttk.Button(sde_btns, text="检查并更新 SDE",
                    command=lambda: self.sde_work(force=False)).pack(side="left")
         ttk.Button(sde_btns, text="强制重新导入",
                    command=lambda: self.sde_work(force=True)).pack(side="left", padx=4)
@@ -1019,6 +1022,7 @@ class IndustrialApp(Navigation):
         ttk.Label(bar, textvariable=self.status, foreground="#8295a9").pack(side="left")
         self.sync_job = None
         self.sync_errors = []
+        self.sync_log = []
         ttk.Button(bar,text="同步详情",command=self.sync_details).pack(side="right",before=bar.winfo_children()[0])
         self.db_label = ttk.Label(bar, text="", foreground="#888")
         self.db_label.pack(side="right")
@@ -1833,12 +1837,13 @@ class IndustrialApp(Navigation):
                                                   "item_name")), None)
         head = icon_key or (keys[0] if keys else "名称")
         rest = [k for k in keys if k != head][:6]
-        tree.configure(columns=rest)
+        if tuple(tree["columns"])!=tuple(rest):
+            tree.configure(columns=rest)
         tree.heading("#0", text=head)
         tree.column("#0", width=260, anchor="w")
         for k in rest:
             tree.heading(k, text=k)
-            tree.column(k, width=130, anchor="w")
+            if not hasattr(tree,"sortable"):tree.column(k, width=130, anchor="w")
         for i, row in enumerate(rows[:limit]):
             image = ""
             tid = row.get("type_id") or row.get("product_type_id")
@@ -1982,6 +1987,14 @@ class IndustrialApp(Navigation):
                 self.inv_scope.set("全部")
         return names
 
+    def inventory_sort(self,key,append=False,descending=None):
+        key="name" if key=="#0" else key
+        last=dict(self.inv_keys).get(key)
+        self.inv_keys=[x for x in self.inv_keys if x[0]!=key] if append else []
+        if descending is not None or last is not True:
+            self.inv_keys.append((key,descending if descending is not None else last is False))
+        self.load_inventory()
+
     def load_inventory(self, page=0):
         if not self.inv_tree.winfo_exists():
             return 0
@@ -1990,7 +2003,7 @@ class IndustrialApp(Navigation):
             self.load_inv_scopes()
             chosen = (getattr(self, "_inv_scopes", {}) or {}).get(self.inv_scope.get()) or "all"
         try:
-            view = self.core.data.inventory_view(chosen, self.inv_query.get() or "", limit=101, offset=page*100, local=True)
+            view = self.core.data.inventory_view(chosen, self.inv_query.get() or "", limit=101, offset=page*100, local=True, sort_keys=self.inv_keys)
         except Exception as exc:
             self.inv_hint.configure(text="读取库存失败：%s" % exc)
             return 0
@@ -1999,7 +2012,19 @@ class IndustrialApp(Navigation):
         self.prev_page.configure(state="normal" if page else "disabled")
         self.next_page.configure(state="normal" if len(rows)>100 else "disabled")
         rows = rows[:100]
-        shown = self._fill_tree(self.inv_tree, rows)
+        labels={"name":"物品","quantity":"数量","stacks":"堆叠数","location_name":"代表位置","total_volume":"总体积 m³","packaged_volume":"包装 m³","type_id":"类型 ID"}
+        display=[{k:r.get(k) for k in labels} for r in rows]
+        shown = self._fill_tree(self.inv_tree, display)
+        if rows:
+            for k,title in labels.items():
+                col="#0" if k=="name" else k
+                direction=dict(self.inv_keys).get(k)
+                suffix="" if direction is None else (" ▼" if direction else " ▲")
+                self.inv_tree.heading(col,text=title+suffix)
+                if not self.inv_tree.heading(col,"command"):
+                    self.inv_tree.heading(col,command=lambda k=k:self.inventory_sort(k))
+            if not hasattr(self.inv_tree,"sortable"):
+                SortableTable(self.inv_tree,self.store)
         meta = view.get("meta") or {}
         # ⚠ 真实键是 meta["entries"]（原实现读 meta["total"]，所以一直显示 0）
         q = (self.inv_query.get() or "").strip()
@@ -2228,6 +2253,12 @@ class IndustrialApp(Navigation):
         active = tk.BooleanVar(value=self.store.kv_get("hub_auto",True))
         ttk.Checkbutton(pane,text="启动检查 SDE，每 15 分钟检查路线行情",variable=active,
                         command=lambda:self.store.kv_set("hub_auto",active.get())).pack(anchor="w")
+        cid=self.current_character_id()
+        if cid:
+            key=f"auto_character/{cid}"
+            private=tk.BooleanVar(value=self.store.kv_get(key,False))
+            ttk.Checkbutton(pane,text="同时同步当前已授权角色及军团的库存、蓝图和工业项目",
+                variable=private,command=lambda:self.store.kv_set(key,private.get())).pack(anchor="w")
         label = ttk.Label(pane,wraplength=560,justify="left")
         label.pack(pady=10,anchor="w")
         def update():
@@ -2235,6 +2266,14 @@ class IndustrialApp(Navigation):
             for r in self.store.q("SELECT * FROM hub_sync"):
                 lines.append("{} · {:,} 单 · {}".format(HUBS[r["region"]]["name"],r["orders"],
                     time.strftime("%m-%d %H:%M",time.localtime(r["stamp"]))))
+            if self.sync_job:
+                title,n,total=self.sync_job.progress
+                if total:
+                    lines.insert(1,f"{n:,} / {total:,}   {n/total:.0%}")
+                if self.sync_job.stage=="SDE":
+                    lines.insert(1,str(self.core.sde.progress().get("detail") or "检查版本"))
+            if not self.sync_job:
+                lines.extend(self.sync_log[-4:])
             label.configure(text="\n".join(lines+self.sync_errors[:6]))
             win.after(1000, update)
         update()
@@ -2248,6 +2287,9 @@ class IndustrialApp(Navigation):
             return
         job = self.sync_job = SyncCoordinator(self.core)
         self.sync_errors = job.errors
+        cid=self.current_character_id()
+        character=cid if cid and self.store.kv_get(f"auto_character/{cid}",False) else None
+        started=time.monotonic()
         token = self.start_busy("检查公开行情")
         def poll():
             if self.sync_job is not job:
@@ -2258,30 +2300,39 @@ class IndustrialApp(Navigation):
                 name="SDE · "+str(p.get("message") or "检查版本")
                 n=p.get("percent") or 0
                 total=100 if n else None
-            self._progress_find(token)["maximum"]=total
+            job_view=self._progress_find(token)
+            if not job_view:return
+            if job_view.get("stage")!=job.stage:
+                job_view.update(stage=job.stage,start=time.monotonic())
+            job_view["maximum"]=total
             self.set_progress(token,n,total,name)
             self.root.after(300,poll)
-        def finish(changed):
+        def ready(stage):
+            if stage=="sde":
+                self.refresh_after_sde()
+            else:
+                for key in ("home","routes"):
+                    panel=self._module_panels.get(key)
+                    if panel and not panel._worker:
+                        panel.refresh() if key=="home" else panel.scan()
+        def finish():
             self.sync_job=None
             msg="同步已取消" if job.stop.is_set() else ("部分同步失败 · 查看同步详情" if job.errors else "公开数据已同步")
+            self.sync_log.append(time.strftime("%H:%M:%S")+f" · {msg} · {time.monotonic()-started:.0f} 秒")
+            self.sync_log=self.sync_log[-4:]
             self.stop_busy(msg,token)
-            if changed:
-                self.refresh_after_sde()
+            if character and self.current_character_id()==character:
+                self.load_data_views()
             self.refresh_settings_view(fetch_official=False)
-            for panel in self._module_panels.values():
-                if type(panel).__name__=="Routes": panel.scan()
-                if type(panel).__name__=="Dashboard": panel.refresh()
+            ready("orders")
             self.status.set(msg)
         def work():
-            changed=False
             try:
-                old=self.store.sde_build()
-                job.run(startup,force)
-                changed=old!=self.store.sde_build()
+                job.run(startup,force,lambda stage:self._ui(lambda:ready(stage)),character)
             except Exception as exc:
                 job.errors.append(str(exc))
             finally:
-                self._ui(lambda:finish(changed))
+                self._ui(finish)
         threading.Thread(target=work,daemon=True).start()
         poll()
 
@@ -2888,7 +2939,7 @@ class IndustrialApp(Navigation):
         for key in ("scc_surcharge", "job_tax_rate", "alpha_clone_tax"):
             var = self.param_vars.get(key)
             if var is not None:
-                var.set(("%g" % float(cfg.get(key) or 0)))
+                var.set(f"{float(cfg.get(key) or 0)*100:.12g}%")
         try:
             self.rounding_var.set(ROUNDING.get(str(cfg.get("material_rounding") or "ceil"),ROUNDING["ceil"]))
         except Exception:
@@ -2904,11 +2955,13 @@ class IndustrialApp(Navigation):
         problems = []
         values = {}
         for key in ("scc_surcharge", "job_tax_rate", "alpha_clone_tax"):
-            raw = (self.param_vars[key].get() or "").strip().replace("%", "")
+            raw = (self.param_vars[key].get() or "").strip().replace("％", "%")
             try:
-                values[key] = float(raw)
+                values[key] = float(raw[:-1])/100 if raw.endswith("%") else float(raw)
+                if not 0<=values[key]<=1:
+                    raise ValueError
             except ValueError:
-                problems.append("%s 不是数字：%r" % (key, raw))
+                problems.append("%s 请填写 0%% 到 100%% 之间的百分比或 0 到 1 的小数，当前为 %r" % (key, raw))
         values["material_rounding"] = {v:k for k,v in ROUNDING.items()}.get(self.rounding_var.get(),self.rounding_var.get()) or "ceil"
         values["include_job_cost"] = bool(self.include_job_cost_var.get())
         values["include_job_tax"] = bool(self.include_job_tax_var.get())

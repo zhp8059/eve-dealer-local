@@ -16,6 +16,27 @@ def pair(store):
     return DEFAULT
 
 
+class PriceService:
+    """Fresh station prices for local readers when no newer region summary exists."""
+    @staticmethod
+    def supplement(store,region,ids,quotes):
+        if region not in HUBS or not ids:
+            return
+        status=store.q1("SELECT stamp FROM hub_sync WHERE region=?",(region,))
+        if not status or time.time()-status[0]>900:
+            return
+        ids=[tid for tid in ids if (quotes.get(tid,{}).get("updated_at") or 0)<status[0]]
+        for start in range(0,len(ids),800):
+            part=ids[start:start+800]
+            marks=",".join("?" for _ in part)
+            for row in store.q(f"""SELECT type_id, max(CASE WHEN buy THEN price END) buy,
+                min(CASE WHEN NOT buy THEN price END) sell,
+                sum(CASE WHEN buy THEN qty ELSE 0 END) buy_volume,
+                sum(CASE WHEN NOT buy THEN qty ELSE 0 END) sell_volume
+                FROM hub_orders WHERE region=? AND type_id IN ({marks}) GROUP BY type_id""",[region]+part):
+                quotes[row["type_id"]]=dict(row,region_id=region,source="ESI · "+HUBS[region]["name"],updated_at=status[0])
+
+
 class MarketSnapshotService:
     def __init__(self, core):
         self.core = core
@@ -37,8 +58,12 @@ class MarketSnapshotService:
             headers = {k.lower():v for k,v in response["headers"].items()}
             count = int(headers.get("x-pages", 0))
             orders = response["data"]
-            if count < 1 or count != (pages or count) or not isinstance(orders,list) or not orders:
+            if count < page or not isinstance(orders,list) or not orders:
                 raise ValueError(f"第 {page} 页不完整或总页数变化")
+            # The regional page count moves as orders expire. Follow the newest
+            # valid tail, but never accept a jump that discards a large range.
+            if pages and abs(count-pages)>max(2,pages//50):
+                raise ValueError("市场分页变化过大，请稍后重试")
             pages = count
             # A live order can straddle pages while the book changes. Never double count it.
             page_ids = {int(o["order_id"]) for o in orders}
@@ -65,12 +90,17 @@ class MarketSnapshotService:
             report(hub["name"],page,pages)
         process(1,fetch(1))
         with ThreadPoolExecutor(max_workers=6,thread_name_prefix="market") as pool:
-            for start in range(2,pages+1,24):
+            start=2
+            while start<=pages:
                 check()
                 group=range(start,min(start+24,pages+1))
-                for page,response in zip(group,pool.map(fetch,group)):
+                futures={i:pool.submit(fetch,i) for i in group}
+                for page,future in futures.items():
                     check()
-                    process(page,response)
+                    if page>pages:
+                        break
+                    process(page,future.result())
+                    start=page+1
         if not rows:
             raise ValueError("目标站没有有效订单")
         check()
@@ -116,34 +146,59 @@ class SyncCoordinator:
         finally:
             self.stage = ""
 
-    def run(self, startup=True, force=False):
+    def run(self, startup=True, force=False, on_ready=None, character=None):
         core = self.core
         store = core.store
         a,b = pair(store)
         if startup:
-            self.step("SDE",core.sde.update)
+            result=self.step("SDE",core.sde.update)
+            if result and not result.get("up_to_date") and on_ready:
+                on_ready("sde")
         self.step("基础价格",core.market.ensure_prices)
         self.step("工业指数",core.market.ensure_cost_indices)
         market = MarketSnapshotService(core)
         for region in (a,b):
             self.step(HUBS[region]["name"],lambda:market.refresh(region,self.check,self.report,force))
         self.check()
-        candidates = store.q("""WITH asks AS (SELECT type_id,min(price) p FROM hub_orders
-            WHERE region=? AND buy=0 GROUP BY type_id)
-            SELECT type_id FROM asks JOIN hub_orders USING(type_id)
-            WHERE region=? AND buy=1 GROUP BY type_id HAVING max(price)>p
-            ORDER BY max(price)-p DESC LIMIT 30""",(a,b))
+        if on_ready:
+            on_ready("orders")
+        if character:
+            def refresh():
+                report=core.data.refresh_all(character,include_corporation=True,include_assets=True,
+                    progress=lambda n,total,label:self.report(label,n,total),cancel=self.check)
+                for step in report["steps"]:
+                    if not step["ok"]:
+                        self.errors.append(step["name"]+" · "+step.get("error","请检查授权")[:120])
+            self.step("角色及军团",refresh)
+        from .dealer import trade
+        # Prioritize executable opportunities under the user's real budget.
+        # The enrichment pass must also consider items missing turnover data.
+        settings=trade.preferences(store,core.config)
+        settings.update(daily=0,days=0)
+        self.report("核对候选商品")
+        candidates,_=trade.scan(store,settings,route=(a,b))
         ids = [int(k.split("/")[1]) for k in store.kv_get("route_watch",{}) if k.startswith(f"{b}/")]
-        ids = list(dict.fromkeys(ids+[r[0] for r in candidates]))
+        ids = list(dict.fromkeys(ids+[r["type_id"] for r in candidates[:100]]))
         from .dealer.insights import record
         self.step("保存盘口样本",lambda:record(store,a,b,ids))
+        # Fill destination history for potential listings even when instant bids are weak.
+        listings = store.q("""WITH asks AS (SELECT type_id,min(price) p FROM hub_orders
+            WHERE region=? AND buy=0 AND price<=? GROUP BY type_id)
+            SELECT type_id FROM asks JOIN hub_orders USING(type_id)
+            WHERE region=? AND buy=0 GROUP BY type_id HAVING min(price)>p
+            ORDER BY count(*) DESC LIMIT 30""",(a,settings["cash"],b))
+        ids=list(dict.fromkeys(ids+[r[0] for r in listings]))
         for i,tid in enumerate(ids,1):
             self.check()
             key = f"history/{b}/{tid}"
             if time.time()-store.kv_get(key,0) < 86400:
                 continue
-            if self.step(f"历史成交 {i}/{len(ids)}",lambda:core.market.ensure_history(tid,b)):
+            def history():
+                self.report("历史成交",i-1,len(ids))
+                return core.market.ensure_history(tid,b)
+            if self.step("历史成交",history):
                 store.kv_set(key,int(time.time()))
+                self.report("历史成交",i,len(ids))
             elif len(self.errors)>=5:
                 break
         self.check()

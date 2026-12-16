@@ -11,6 +11,7 @@ class Holdings(DealerWindow):
         self.rows=[]
         self.view=[]
         self.page=0
+        self.sort_keys=[]
         self.sort_key=None
         self.desc=False
         bar=ttk.Frame(self,padding=6)
@@ -43,6 +44,7 @@ class Holdings(DealerWindow):
         self.keys=[x[0] for x in cols]
         box,self.table=self.make_tree(self,[(k,label,w,"w") for k,label,w in cols])
         box.pack(fill="both",expand=True)
+        self.table.sort_model=self.sort
         for key in self.keys:
             self.table.heading(key,command=lambda k=key:self.sort(k))
         self.table.tag_configure("原图 BPO",foreground="#409ee0")
@@ -64,15 +66,23 @@ class Holdings(DealerWindow):
         if self.sort_key:self.order()
         self.show(0)
 
-    def sort(self,key):
-        self.desc=not self.desc if self.sort_key==key else False
+    def sort(self,key,append=False,descending=None):
+        last=dict(self.sort_keys).get(key)
+        self.sort_keys=[x for x in self.sort_keys if x[0]!=key] if append else []
+        if descending is not None or last is not True:
+            self.sort_keys.append((key,descending if descending is not None else last is False))
         self.sort_key=key
-        self.order()
-        self.show(0)
+        self.filter()
 
     def order(self):
-        k=self.sort_key
-        self.view.sort(key=lambda r:(r[k] is None,r[k]),reverse=self.desc)
+        from desktop.widgets import ordered
+        def value(i,key):
+            r=self.view[i]
+            return "无限" if key=="runs" and r["kind"]=="原图 BPO" else r[key]
+        self.view=[self.view[i] for i in ordered(range(len(self.view)),self.sort_keys,value)]
+        if hasattr(self.table,"sortable"):
+            self.table.sortable.keys=self.sort_keys
+            self.table.sortable.indicate()
 
     def show(self,page):
         last=max(0,(len(self.view)-1)//100)
