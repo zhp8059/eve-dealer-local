@@ -31,6 +31,8 @@ class Routes(DealerWindow):
     def __init__(self,parent,core,config,initial_character_id=None):
         super().__init__(parent,core,config,"跨星域机会",initial_character_id)
         self.add_status_bar(self)
+        from app.hub_sync import pair, HUBS
+        saved=pair(self.store)
         self.regions={v["name"]:v["id"] for v in REGIONS.values()}
         self.rows={}
         self.days=tk.StringVar(value="30")
@@ -42,11 +44,12 @@ class Routes(DealerWindow):
         for i,label in enumerate(("买入星域","卖出星域")):
             ttk.Label(bar,text=label).pack(side="left")
             b=ttk.Combobox(bar,state="readonly",width=23,values=list(self.regions))
-            b.current(i)
+            b.current(list(self.regions.values()).index(saved[i]))
             b.pack(side="left",padx=4)
             self.pair.append(b)
         ttk.Button(bar,text="读取缓存",command=self.scan).pack(side="left")
         ttk.Button(bar,text="同步指定物品",command=lambda:self.scan(True)).pack(side="left",padx=5)
+        ttk.Button(bar,text="同步整条路线",command=self.sync_route).pack(side="left")
         bar=ttk.Frame(self,padding=5)
         bar.pack(fill="x")
         self.fields=[]
@@ -76,6 +79,18 @@ class Routes(DealerWindow):
         self.canvas.pack(fill="x",pady=6)
         self.canvas.bind("<Configure>",lambda e:plot(self.canvas,self.points))
         self.scan()
+
+    def sync_route(self):
+        from app.hub_sync import HUBS
+        ids=[self.regions[w.get()] for w in self.pair]
+        if len(set(ids))<2 or not all(i in HUBS for i in ids):
+            return self.set_status("请选择两个不同的贸易中心")
+        main=self.core._main_window
+        if main.sync_job:
+            return self.set_status("正在同步，请稍后重试")
+        self.store.kv_set("hub_pair",ids)
+        main.sync_public(force=True)
+        self.set_status("后台下载两地订单，完成后自动扫描")
 
     def scan(self,refresh=False):
         a,b=[self.regions[w.get()] for w in self.pair]
