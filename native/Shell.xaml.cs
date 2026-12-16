@@ -13,6 +13,7 @@ public partial class Shell : Window
     static readonly Dictionary<string,int> Hubs = new() {
         ["吉他"]=10000002, ["艾玛"]=10000043, ["多迪谢"]=10000032, ["伦斯"]=10000030, ["赫克"]=10000042
     };
+    Item[] localItems = [];
     Item[] items = [];
     List<Deal> deals = [];
     string? path;
@@ -27,10 +28,10 @@ public partial class Shell : Window
         var app = new Application();
         if (args.FirstOrDefault() == "--self-test") return Checks.Run(args);
         var window = new Shell();
-        var local = Path.Combine(AppContext.BaseDirectory,"data","industry.db");
+        
         window.Loaded += async (_,_) => {
             await window.LoadData(null);
-            if (File.Exists(local)) await window.LoadData(local);
+            await window.StartSync();
         };
         return app.Run(window);
     }
@@ -51,8 +52,86 @@ public partial class Shell : Window
             if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
             { Query.Focus(); Query.SelectAll(); e.Handled = true; }
         };
-        Closed += (_,_) => scan?.Cancel();
+        Closed += (_,_) => {scan?.Cancel(); syncing?.Cancel();};
         Switch(Library,new());
+    }
+
+    CancellationTokenSource? syncing;
+    static string SettingsFile => Path.Combine(Sync.Root,"route.txt");
+    void SaveSettings(object? sender,RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(Sync.Root);
+            File.WriteAllLines(SettingsFile,[(string)Origin.SelectedItem,(string)Destination.SelectedItem,Auto.IsChecked.ToString()!]);
+        }
+        catch(Exception ex){SyncLabel.Text=ex.Message;}
+    }
+    async Task StartSync()
+    {
+        Refresh.IsEnabled=OpenButton.IsEnabled=Calculate.IsEnabled=false;
+        try
+        {
+            if(File.Exists(SettingsFile) && File.ReadAllLines(SettingsFile) is [var a,var b,var enabled])
+            {
+                if(Hubs.ContainsKey(a)&&Hubs.ContainsKey(b)&&a!=b){Origin.SelectedItem=a;Destination.SelectedItem=b;}
+                Auto.IsChecked=enabled=="True";
+            }
+            Origin.SelectionChanged+=SaveSettings;
+            Destination.SelectionChanged+=SaveSettings;
+            if(File.Exists(Sync.Market)) path=Sync.Market;
+            if(File.Exists(Sync.Catalog)) items=await Task.Run(()=>Data.ReadCatalog(File.OpenRead(Sync.Catalog)));
+            SourceLabel.Text="本地缓存 · 公开数据";
+            InvalidateDeals();
+        }
+        catch(Exception ex){SyncLabel.Text=ex.Message;}
+        localItems=items;
+        Refresh.IsEnabled=OpenButton.IsEnabled=Calculate.IsEnabled=true;
+        if(Auto.IsChecked==true) await Synchronize(true);
+    }
+    async void RefreshClick(object sender,RoutedEventArgs e)=>await Synchronize(false);
+    void AbortClick(object sender,RoutedEventArgs e)=>syncing?.Cancel();
+
+    async Task Synchronize(bool auto)
+    {
+        if(syncing!=null || scan!=null) return;
+        string a=(string)Origin.SelectedItem,b=(string)Destination.SelectedItem;
+        if(a==b){SyncLabel.Text="请选择不同的贸易中心";return;}
+        using var source=syncing=new();
+        Abort.IsEnabled=true;
+        OpenButton.IsEnabled=Calculate.IsEnabled=Refresh.IsEnabled=Origin.IsEnabled=Destination.IsEnabled=Swap.IsEnabled=false;
+        Busy.Visibility=Visibility.Visible;
+        List<string> errors=[];
+        var service=new Sync(s=>Dispatcher.Invoke(()=>SyncLabel.Text=s),source.Token);
+        try
+        {
+            Directory.CreateDirectory(Sync.Root);
+            try
+            {
+                if(await Task.Run(service.UpdateTypes) is Item[] updated) localItems=updated;
+            }
+            catch(Exception ex) when(!source.IsCancellationRequested){errors.Add("SDE "+ex.Message);}
+            foreach(string name in new[]{a,b})
+            {
+                source.Token.ThrowIfCancellationRequested();
+                try {await Task.Run(()=>service.Station(Hubs[name],name,auto));}
+                catch(Exception ex) when(!source.IsCancellationRequested){errors.Add(name+" "+ex.Message);}
+            }
+            SyncLabel.Text=errors.Count==0?"同步完成   "+DateTime.Now.ToString("HH:mm"):string.Join(" · ",errors);
+        }
+        catch(OperationCanceledException){SyncLabel.Text="同步已取消，保留完整快照";}
+        catch(Exception ex){SyncLabel.Text=ex.Message;}
+        finally
+        {
+            items=localItems;
+            path=File.Exists(Sync.Market)?Sync.Market:null;
+            SourceLabel.Text="C# 公开数据缓存 · 成交历史未同步";
+            InvalidateDeals();
+            syncing=null;
+            Abort.IsEnabled=false;
+            OpenButton.IsEnabled=Calculate.IsEnabled=Refresh.IsEnabled=Origin.IsEnabled=Destination.IsEnabled=Swap.IsEnabled=true;
+            Busy.Visibility=Visibility.Collapsed;
+        }
     }
 
     void Switch(object sender, RoutedEventArgs e)
@@ -92,7 +171,7 @@ public partial class Shell : Window
     {
         scan?.Cancel();
         deals = [];
-        tradeStatus = path == null ? "打开已同步双站订单的 industry.db 即可计算。" : "选择路线和参数后点击计算机会。";
+        tradeStatus = path == null ? "请同步当前路线或打开已同步的旧库。" : "选择路线和参数后点击计算机会。";
         UpdateRows();
     }
     string tradeStatus = "";
@@ -126,7 +205,7 @@ public partial class Shell : Window
 
     internal async Task LoadData(string? file)
     {
-        OpenButton.IsEnabled = Calculate.IsEnabled = false;
+        Refresh.IsEnabled = OpenButton.IsEnabled = Calculate.IsEnabled = false;
         Busy.Visibility = Visibility.Visible;
         try
         {
@@ -136,7 +215,7 @@ public partial class Shell : Window
             InvalidateDeals();
         }
         catch (Exception ex) { SourceLabel.Text = "打开失败，仍使用之前的数据。 " + ex.Message; }
-        finally { Busy.Visibility = Visibility.Collapsed; OpenButton.IsEnabled = Calculate.IsEnabled = true; }
+        finally { Busy.Visibility = Visibility.Collapsed; Refresh.IsEnabled = OpenButton.IsEnabled = Calculate.IsEnabled = true; }
     }
 
     void Reverse(object sender, RoutedEventArgs e) =>
@@ -148,7 +227,7 @@ public partial class Shell : Window
     {
         if (path == null) { InvalidateDeals(); return; }
         using var source = scan = new();
-        OpenButton.IsEnabled = Calculate.IsEnabled = false;
+        Refresh.IsEnabled = OpenButton.IsEnabled = Calculate.IsEnabled = false;
         Stop.IsEnabled = true;
         Busy.Visibility = Visibility.Visible;
         tradeStatus = "正在核对双站订单并逐档计算…";
@@ -173,7 +252,7 @@ public partial class Shell : Window
             scan = null;
             Stop.IsEnabled = false;
             Busy.Visibility = Visibility.Collapsed;
-            OpenButton.IsEnabled = Calculate.IsEnabled = true;
+            Refresh.IsEnabled = OpenButton.IsEnabled = Calculate.IsEnabled = true;
             UpdateRows();
         }
     }

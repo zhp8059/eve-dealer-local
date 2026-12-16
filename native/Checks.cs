@@ -25,6 +25,24 @@ internal static class Checks
                 Require(Trade.Match(item,[new(10,5,4)],[new(15,3)],p,0)==null,"ask minimum");
                 Require(Trade.Match(item,[new(10,4)],[new(20,4)],new(24,10,10,10,1),0)?.Net==8.4m,"fees");
                 Require(item.Matches("TRIT") && item.Matches("34") && item.Matches("三钛"),"search");
+                if(args.Length>2)
+                {
+                    var svc=new Sync(_=>{},CancellationToken.None);
+                    var types=svc.Parse(args[2]);
+                    Require(types.Any(i=>i.Id==34 && i.Name.Contains("三钛")),"SDE");
+                    Console.WriteLine($"types={types.Length}");
+                    string file=System.IO.Path.GetTempFileName();
+                    try
+                    {
+                        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                        svc.Save(file,1,now,1,new(){[1]=new(34,false,1,5,1)});
+                        svc.Save(file,2,now,1,new(){[2]=new(34,true,5,5,1)});
+                        try{new Sync(_=>{},new CancellationToken(true)).Save(file,2,now,1,new(){[2]=new(34,true,9,5,1)});}
+                        catch(OperationCanceledException){}
+                        Require(Data.Scan(file,[item],1,2,p,false,default).Deals.Single().Net==20,"snapshot rollback");
+                    }
+                    finally{System.IO.File.Delete(file);}
+                }
                 var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
                 w.Show();
                 await w.LoadData(null);

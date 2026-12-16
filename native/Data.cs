@@ -50,6 +50,12 @@ internal static class Data
         return db;
     }
 
+    internal static Item[] ReadCatalog(Stream stream)
+    {
+        using var gz = new GZipStream(stream,CompressionMode.Decompress);
+        return JsonSerializer.Deserialize<Item[]>(gz)!;
+    }
+
     public static Item[] Catalog(string? path)
     {
         if (path == null)
