@@ -9,7 +9,7 @@ GROUPS = {
     "工业制造": ["蓝图计算","blueprint-library","instances","研究模拟","生产规划","batch","工业项目","refining","planets"],
     "市场贸易": ["routes","product-analysis","利润排行","价格对比","appraisal","contracts","lp-store","macro-economy","custom-prices"],
     "资产管理": ["库存","locations","asset-wealth"],
-    "角色管理": ["character-profile"],
+    "角色管理": ["overview","character-profile"],
     "军团管理": ["corp-director"],
     "数据中心": ["设置","secretary"],
 }
