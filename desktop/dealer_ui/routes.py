@@ -1,6 +1,7 @@
 import time,tkinter as tk
 from tkinter import ttk,simpledialog
-from app.config import REGIONS
+from app.hub_sync import HUBS,pair
+from app.dealer import trade
 from app.dealer.routes import opportunities,history
 from .base import DealerWindow
 
@@ -31,106 +32,196 @@ class Routes(DealerWindow):
     def __init__(self,parent,core,config,initial_character_id=None):
         super().__init__(parent,core,config,"跨星域机会",initial_character_id)
         self.add_status_bar(self)
-        from app.hub_sync import pair, HUBS
-        saved=pair(self.store)
-        self.regions={v["name"]:v["id"] for v in REGIONS.values()}
         self.rows={}
-        self.days=tk.StringVar(value="30")
         self.points=[]
+        self.keys=[("net",True)]
+        self.page=0
+        self.days=tk.StringVar(value="30")
         self.watch=self.store.kv_get("route_watch",{}) or {}
-        bar=ttk.Frame(self,padding=5)
-        bar.pack(fill="x")
+        self.options=trade.preferences(self.store,config)
+        self.regions={v["name"]:v["id"] for v in HUBS.values()}
+        def bar():
+            row=ttk.Frame(self,padding=(6,3))
+            row.pack(fill="x")
+            return row
+        row=bar()
+        self.mode=tk.StringVar(value="即时成交")
+        for name in ("即时成交","挂单估算"):
+            ttk.Radiobutton(row,text=name,value=name,variable=self.mode,command=self.scan).pack(side="left",padx=6)
         self.pair=[]
-        for i,label in enumerate(("买入星域","卖出星域")):
-            ttk.Label(bar,text=label).pack(side="left")
-            b=ttk.Combobox(bar,state="readonly",width=23,values=list(self.regions))
-            b.current(list(self.regions.values()).index(saved[i]))
-            b.pack(side="left",padx=4)
-            self.pair.append(b)
-        ttk.Button(bar,text="读取缓存",command=self.scan).pack(side="left")
-        ttk.Button(bar,text="同步指定物品",command=lambda:self.scan(True)).pack(side="left",padx=5)
-        ttk.Button(bar,text="同步整条路线",command=self.sync_route).pack(side="left")
-        bar=ttk.Frame(self,padding=5)
-        bar.pack(fill="x")
-        self.fields=[]
-        for k,v in (("物品名或 ID",""),("资金 ISK","100000000"),("货舱 m³","10000"),("运费 / m³","0"),("单侧滑点 %","1")):
-            ttk.Label(bar,text=k).pack(side="left")
-            t=ttk.Entry(bar,width=14 if len(self.fields)<2 else 8)
-            t.insert(0,v)
-            t.pack(side="left",padx=4)
-            self.fields.append(t)
-        ttk.Label(self,text="即时买卖 · 按整星域最优价估算，含销售税，不计挂单费。盘口总量是上限，成交前请核对具体站点与深度。").pack(anchor="w")
-        cols=[("name","物品",160),("ask","采购",95),("bid","卖出",95),("qty","数量上限",84),("net","预计净利",112),("roi","ROI %",75),("density","利润 / m³",95),("daily","日均量",78),("days","占成交天数",95),("note","提示",145)]
-        box,self.table=self.make_tree(self,[(k,n,w,"w") for k,n,w in cols],height=8)
-        box.pack(fill="both",expand=True,pady=5)
-        for k,_,_ in cols:self.table.heading(k,command=lambda col=k:self.sort(col))
+        for i,rid in enumerate(pair(self.store)):
+            if i:
+                ttk.Button(row,text="⇄",width=4,command=self.swap).pack(side="left")
+            box=ttk.Combobox(row,state="readonly",width=23,values=list(self.regions))
+            box.set(HUBS[rid]["name"])
+            box.pack(side="left",padx=5)
+            box.bind("<<ComboboxSelected>>",lambda e:self.scan())
+            self.pair.append(box)
+        ttk.Button(row,text="同步整条路线",command=lambda:self.scan(True)).pack(side="left")
+        row=bar()
+        self.query=ttk.Entry(row,width=18)
+        ttk.Label(row,text="物品 / 分类 / ID").pack(side="left")
+        self.query.pack(side="left",padx=5)
+        self.query.bind("<Return>",lambda e:self.scan())
+        self.fields={}
+        for k,label in [("cash","资金"),("cargo","货舱 m³"),("freight","运费/m³"),("slip","单侧滑点 %"),
+                        ("tax","税 %"),("broker","挂单费 %"),("profit","最低净利"),("roi","ROI %"),
+                        ("density","利润/m³"),("daily","日均量"),("orders","目的订单数"),("days","最多天数")]:
+            if k in ("tax","daily"): row=bar()
+            ttk.Label(row,text=label).pack(side="left")
+            var=self.fields[k]=tk.StringVar(value=f"{self.options[k]:,}")
+            ttk.Entry(row,textvariable=var,width=15 if k=="cash" else 9).pack(side="left",padx=4)
+        self.flags={}
+        for label in ("仅收藏","有库存","异常价","旧报价"):
+            var=self.flags[label]=tk.BooleanVar()
+            ttk.Checkbutton(row,text=label,variable=var,command=self.scan).pack(side="left")
+        ttk.Button(row,text="扫描",command=self.scan).pack(side="left")
+        self.info=ttk.Label(bar(),foreground="#259caa")
+        self.info.pack(anchor="w")
+        cols=[("name","物品",155),("ask","采购均价",95),("bid","售出均价",95),("qty","数量",72),
+              ("net","净利润",110),("roi","ROI %",76),("density","利润/m³",90),("space","占用 m³",85),
+              ("orders","订单数",65),("daily","日均量",70),("days","占用天数",80),("note","提示",145)]
+        box,self.table=self.make_tree(self,[(k,n,w,"w") for k,n,w in cols],height=10)
+        box.pack(fill="both",expand=True,pady=4)
+        self.table.sort_model=self.sort
+        for k,_,_ in cols:
+            self.table.heading(k,command=lambda col=k:self.sort(col))
         self.table.bind("<<TreeviewSelect>>",self.details)
-        for tag,color in [("gain","#30ac83"),("loss","#ea6262"),("warn","#db9229")]:
-            self.table.tag_configure(tag,foreground=color)
-        bar=ttk.Frame(self)
-        bar.pack(fill="x")
-        ttk.Label(bar,text="目的星域成交均价").pack(side="left")
+        self.table.tag_configure("warn",foreground="#db9229")
+        row=bar()
+        ttk.Button(row,text="上一页",command=lambda:self.turn(-1)).pack(side="left")
+        self.counter=ttk.Label(row)
+        self.counter.pack(side="left",padx=6)
+        ttk.Button(row,text="下一页",command=lambda:self.turn(1)).pack(side="left")
+        self.strategy=ttk.Combobox(row,state="readonly",width=11,values=["利润优先","货舱优先","稳健优先"])
+        self.strategy.current(0)
+        self.strategy.pack(side="left",padx=8)
+        ttk.Button(row,text="生成装货清单",command=self.loadout).pack(side="left")
+        ttk.Button(row,text="目标买单提醒",command=self.alert).pack(side="left",padx=8)
+        ttk.Button(row,text="更新所选历史",command=self.fetch).pack(side="left")
+        row=bar()
         for n in ("7","30","90"):
-            ttk.Radiobutton(bar,text=n+" 天",value=n,variable=self.days,command=self.details).pack(side="left")
-        ttk.Button(bar,text="目标买单价提醒",command=self.alert).pack(side="left",padx=8)
-        self.note=ttk.Label(bar)
-        self.note.pack(side="left")
-        self.canvas=tk.Canvas(self,height=145,bg="#122334",highlightthickness=0)
-        self.canvas.pack(fill="x",pady=6)
+            ttk.Radiobutton(row,text=n+" 天",value=n,variable=self.days,command=self.details).pack(side="left")
+        self.note=ttk.Label(row)
+        self.note.pack(side="left",padx=6)
+        self.canvas=tk.Canvas(self,height=120,bg="#122334",highlightthickness=0)
+        self.canvas.pack(fill="x",pady=4)
         self.canvas.bind("<Configure>",lambda e:plot(self.canvas,self.points))
         self.scan()
 
-    def sync_route(self):
-        from app.hub_sync import HUBS
-        ids=[self.regions[w.get()] for w in self.pair]
-        if len(set(ids))<2 or not all(i in HUBS for i in ids):
-            return self.set_status("请选择两个不同的贸易中心")
-        main=self.core._main_window
-        if main.sync_job:
-            return self.set_status("正在同步，请稍后重试")
-        self.store.kv_set("hub_pair",ids)
-        main.sync_public(force=True)
-        self.set_status("后台下载两地订单，完成后自动扫描")
+    def swap(self):
+        a,b=self.pair
+        first=a.get()
+        a.set(b.get())
+        b.set(first)
+        self.scan()
 
     def scan(self,refresh=False):
-        a,b=[self.regions[w.get()] for w in self.pair]
-        query=self.fields[0].get().strip()
-        try:
-            cash,cargo,freight,slip=[float(x.get()) for x in self.fields[1:]]
-        except ValueError:
-            self.set_status("请检查数字格式")
+        if self._worker:
+            self.after(180,lambda:self.scan(refresh))
             return
-        def work():
-            warning=""
-            if a==b:raise ValueError("请选择不同星域")
-            if refresh:
-                found=self.store.q("SELECT type_id FROM types WHERE type_id=? OR name=? OR name_en=? COLLATE NOCASE LIMIT 2",(query,query,query))
-                if not query or len(found)!=1:raise ValueError("同步需要输入唯一物品全名或类型 ID")
-                tid=found[0][0]
-                for region in (a,b):
-                    result=self.market.ensure_market_stats([tid],region,force=True)
-                    if result.get("errors"):warning="盘口刷新失败，显示缓存。"
-                if not self.market.ensure_history(tid,b).get("ok"):warning+="历史更新失败。"
-            return opportunities(self.store,a,b,cash,cargo,freight,slip/100,float(self.config.get("market_sales_tax",0.015)),{k.split("/")[1]:v for k,v in self.watch.items() if k.startswith(str(b)+"/")},query),warning
+        route=[self.regions[w.get()] for w in self.pair]
+        self.rows={}
+        self.render()
+        if route[0]==route[1]:
+            return self.info.configure(text="请选择两个不同贸易中心")
+        try:
+            p={k:float(v.get().replace(",","")) for k,v in self.fields.items()}
+            trade.validate(p)
+        except ValueError:
+            return self.info.configure(text="请检查数值、费率和滑点")
+        main=self._main_window()
+        if route!=list(pair(self.store)) or p!=trade.preferences(self.store,self.config):
+            if main.sync_job:
+                return self.info.configure(text="正在同步，完成后将重新扫描当前设置")
+            self.store.kv_set("hub_pair",route)
+            self.store.kv_set("trade_settings",p)
+        if refresh:
+            main.sync_public(force=True)
+        self.dest=route[1]
+        self.options=p
+        listing=self.mode.get()=="挂单估算"
+        query=self.query.get().strip()
+        flags=[k for k,v in self.flags.items() if v.get()]
+        self.info.configure(text="正在读取两地空间站订单…")
         def done(result):
-            rows,warning=result
-            self.dest=b
+            rows,why=result
             self.rows={str(r["type_id"]):r for r in rows}
-            self.sort("net")
-            self.set_status(warning+f"{len(rows)} 项 · 达标 {sum('已达目标' in r['note'] for r in rows)} 项 · 取前 300 项" if rows else warning+"没有符合条件的双边报价，请输入物品全名后同步")
-        self.run_async("读取跨星域行情",work,done,lambda e:self.set_status(str(e)))
+            self.info.configure(text=f"{len(rows):,} 项 · "+why)
+            self.page=0
+            self.render()
+        self.run_async("扫描空间站订单",lambda:trade.scan(self.store,p,listing,query,flags,route),done,
+                       lambda e:self.info.configure(text=str(e)))
 
-    def sort(self,key):
+    def sort(self,key,append=False,descending=None):
+        last=dict(self.keys).get(key)
+        self.keys=[item for item in self.keys if item[0]!=key] if append else []
+        if descending is not None or last is not True:
+            self.keys.append((key,descending if descending is not None else last is False))
+        self.page=0
+        self.render()
+
+    def turn(self,step):
+        self.page=max(0,min(self.page+step,(len(self.rows)-1)//100))
+        self.render()
+
+    def render(self):
+        from desktop.widgets import ordered
+        selected=self.table.selection()
         self.table.delete(*self.table.get_children())
         self.points=[]
         self.note.configure(text="")
         plot(self.canvas,[])
-        order=sorted(self.rows.items(),key=lambda x:(x[1][key] is not None,x[1][key]),reverse=True)
-        for iid,r in order[:300]:
+        order=ordered(self.rows,self.keys,lambda i,k:self.rows[i][k])
+        self.counter.configure(text=f"{self.page+1} / {max(1,(len(order)+99)//100)}")
+        if hasattr(self.table,"sortable"):
+            self.table.sortable.keys=self.keys
+            self.table.sortable.indicate()
+        for iid in order[self.page*100:self.page*100+100]:
+            r=self.rows[iid]
             vals=[r[k] for k in self.table["columns"]]
-            tag="warn" if r["note"] else "gain" if r["net"]>0 else "loss"
-            self.table.insert("","end",iid=iid,values=[f"{v:,.2f}" if isinstance(v,float) else "—" if v is None else v for v in vals],tags=(tag,))
-        if order:self.table.selection_set(order[0][0])
+            self.table.insert("","end",iid=iid,values=[f"{v:,.2f}" if isinstance(v,float) else "—" if v is None else v for v in vals],tags=("warn",) if r["note"] else ())
+        if order:
+            self.table.selection_set(selected[0] if selected and self.table.exists(selected[0]) else order[self.page*100])
+
+    def fetch(self):
+        if not self.table.selection():return
+        tid=int(self.table.selection()[0])
+        dest=self.dest
+        self.run_async("补充历史",lambda:self.market.ensure_history(tid,dest),
+                       lambda r:self.scan() if r.get("ok") else self.set_status(r["message"]))
+
+    def loadout(self):
+        import csv
+        from tkinter import filedialog
+        items=trade.manifest(self.rows.values(),self.options,self.strategy.get())
+        if not items:
+            return self.set_status("没有适合装货的有效报价，请刷新或调整筛选")
+        win=tk.Toplevel(self)
+        win.title("装货建议 · "+self.mode.get())
+        summary="   ".join(f"{label} {sum(r[k] for r in items):,.2f}" for label,k in
+                           [("含运费投入","cost"),("预计净利","net"),("体积 m³","space")])
+        ttk.Label(win,text=summary,padding=10).pack()
+        lines="\n".join(f"{r['name']}\t{r['qty']}" for r in items)
+        box=tk.Text(win,width=64,height=20)
+        box.insert("1.0",lines)
+        box.configure(state="disabled")
+        box.pack(fill="both",expand=True)
+        def export():
+            path=filedialog.asksaveasfilename(parent=win,defaultextension=".csv")
+            if path:
+                with open(path,"w",encoding="utf-8-sig",newline="") as stream:
+                    writer=csv.writer(stream)
+                    writer.writerow(["物品","数量","投入","净利润","体积"])
+                    writer.writerows([r[k] for k in ("name","qty","cost","net","space")] for r in items)
+        route=pair(self.store)
+        def save():
+            self.store.kv_set("manifest/"+str(int(time.time())),dict(route=route,items=items))
+            win.title("装货建议 · 已保存")
+        ttk.Button(win,text="复制多买",command=lambda:(self.clipboard_clear(),self.clipboard_append(lines))).pack(side="left")
+        ttk.Button(win,text="导出 CSV",command=export).pack(side="left")
+        ttk.Button(win,text="保存计划",command=save).pack(side="left")
+
 
     def alert(self):
         if not self.table.selection():return
@@ -148,5 +239,5 @@ class Routes(DealerWindow):
         self.points=[(v["date"],v["average"]) for v in history(self.store,r["type_id"],self.dest,self.days.get())]
         plot(self.canvas,self.points)
         stamp=time.strftime("%m-%d %H:%M",time.localtime(r["stamp"])) if r["stamp"] else "未知"
-        self.note.configure(text=f'{r["name"]} · 较早报价 {stamp} · {r["src"]} / {r["dst"]}')
+        self.note.configure(text=f'{r["name"]} · 较早报价 {stamp} · {len(r["fills"])} 档 · 含运费投入 {r["cost"]:,.0f} · 目的星域均价')
 
