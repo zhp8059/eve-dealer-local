@@ -11,7 +11,7 @@ GROUPS = {
     "资产管理": ["库存","locations","asset-wealth"],
     "角色管理": ["overview","character-profile"],
     "军团管理": ["corp-director"],
-    "数据中心": ["设置","secretary"],
+    "数据中心": ["maintenance","设置","secretary"],
 }
 LABELS = {m["key"]:m["label"] for m in MODULES}
 

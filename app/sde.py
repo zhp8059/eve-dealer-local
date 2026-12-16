@@ -293,6 +293,12 @@ class SDE:
             missing = required.difference(zf.namelist())
             if missing:
                 raise ValueError("SDE 缺少文件：" + "、".join(sorted(missing)))
+            if self.store.sde_build():
+                from .backups import backup
+                self._set(stage="backup",message="备份当前数据库",percent=0)
+                backup(self.store.path,"sde")
+            if self._cancel:
+                raise RuntimeError("SDE 导入已取消")
             return self._import_archive(zf, source, langs)
 
     def _import_archive(self, zf, source, langs):

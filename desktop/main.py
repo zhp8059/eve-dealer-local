@@ -4798,6 +4798,9 @@ def main(argv=None) -> int:
     root = tk.Tk()
     try:
         logsetup.install_tk_hook(root)
+        if not args.self_test:
+            from app import backups, __version__
+            backups.startup(cfgmod.DB_PATH,__version__)
         app = IndustrialApp(root, config)
     except Exception:
         path = logsetup.report("启动失败")
