@@ -137,7 +137,9 @@ def main(argv=None) -> int:
         threading.Thread(target=_auto_sde, daemon=True).start()
 
     host, port = server.server_address[:2]
-    display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    display_host = "127.0.0.1" if host == "0.0.0.0" else host
+    if ":" in display_host and not display_host.startswith("["):
+        display_host = "[%s]" % display_host
     url = "http://%s:%d/" % (display_host, port)
     utils.log("=" * 64)
     utils.log(" %s v%s", APP_NAME, __version__)

@@ -597,6 +597,9 @@ class Store:
         utils.ensure_dir(os.path.dirname(self.path))
         self._local = threading.local()
         self._init_lock = threading.Lock()
+        self._connections = set()
+        self._connections_lock = threading.Lock()
+        self._connection_generation = 0
         self.integrity = (True, "ok")
         self.init_error = None
         try:
@@ -657,22 +660,21 @@ class Store:
     # ------------------------------------------------------------------
     def conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = sqlite3.connect(self.path, timeout=30.0, check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA busy_timeout=30000")
-            conn.execute("PRAGMA foreign_keys=ON")
-            self._local.conn = conn
+        generation = getattr(self._local, "generation", -1)
+        with self._connections_lock:
+            if conn is None or generation != self._connection_generation:
+                conn = sqlite3.connect(self.path, timeout=30.0, check_same_thread=False)
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=30000")
+                conn.execute("PRAGMA foreign_keys=ON")
+                self._connections.add(conn)
+                self._local.conn = conn
+                self._local.generation = self._connection_generation
         return conn
 
     def close(self) -> None:
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-            self._local.conn = None
+        """关闭本 Store 创建的全部线程连接；应在工作线程停止后调用。"""
+        self.close_all()
 
     def q(self, sql: str, params=()):
         return self.conn().execute(sql, params).fetchall()
@@ -1860,11 +1862,19 @@ class Store:
         return {"moved": moved, "path": self.path}
 
     def close_all(self) -> None:
-        """关掉本线程的连接（重建 / 退出前调用）。"""
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
+        """关闭本 Store 的全部连接（重建 / 退出前调用）。
+
+        SQLite 连接创建时启用了 check_same_thread=False，因此可在应用停止工作线程后
+        统一关闭；每个连接从注册集合移除，避免线程局部对象被回收后遗留句柄。
+        """
+        with self._connections_lock:
+            self._connection_generation += 1
+            connections = list(self._connections)
+            self._connections.clear()
+        for conn in connections:
             try:
                 conn.close()
             except Exception:
                 pass
-            self._local.conn = None
+        self._local.conn = None
+        self._local.generation = self._connection_generation

@@ -1582,8 +1582,9 @@ class IndustrialApp(Navigation):
                 self.store.set_active(int(cid))
             except Exception as exc:
                 utils.log("设置活动角色失败：%s", exc)
-        self._calc_generation += 1
-        self.clear_instance()
+        self._calc_generation = getattr(self, "_calc_generation", 0)+1
+        if hasattr(self,"plan_instance"):
+            self.clear_instance()
         self.load_data_views()
 
     def login_flow(self):

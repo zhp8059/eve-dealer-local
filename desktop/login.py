@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import html
 import ssl
 import sys
 import threading
@@ -33,6 +34,11 @@ PAGE_FAIL = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
              display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
 <div style="text-align:center"><h2 style="color:#ff6b6b">✗ 授权未完成</h2>
 <p>%s</p></div></body></html>"""
+
+
+def _failure_page(message: str) -> str:
+    """把外部回调文本作为纯文本显示，禁止注入 HTML。"""
+    return PAGE_FAIL % html.escape(str(message), quote=True)
 
 
 class _OneShotServer(HTTPServer):
@@ -79,11 +85,11 @@ class CallbackServer:
                 query = urllib.parse.parse_qs(parsed.query)
                 outer.result = {k: v[0] for k, v in query.items() if v}
                 if outer.result.get("error"):
-                    body = PAGE_FAIL % outer.result.get("error_description") or ""
+                    body = _failure_page(outer.result.get("error_description") or "")
                 elif outer.result.get("code"):
                     body = PAGE_OK
                 else:
-                    body = PAGE_FAIL % "回调里没有 code 参数。"
+                    body = _failure_page("回调里没有 code 参数。")
                 data = body.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -138,11 +144,60 @@ def callback_port(callback_url: str, default: int = 8420) -> int:
 
 
 def local_cert_paths():
-    """返回桌面版登录回调用的自签证书 / 私钥路径（源码与 PyInstaller 打包均可用）。"""
-    if getattr(sys, "_MEIPASS", None):
-        base = sys._MEIPASS
-    else:
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cert_dir = os.path.join(base, "desktop", "certs")
-    return (os.path.join(cert_dir, "localhost.crt"),
-            os.path.join(cert_dir, "localhost.key"))
+    """为当前安装生成独立的 localhost 自签名证书（不再分发共享私钥）。
+
+    证书和私钥存放在用户数据目录。需要 cryptography 包；打包时应将其纳入发行版。
+    返回 (cert, key)，首次调用生成，后续复用。
+    """
+    from app import config as cfgmod
+
+    cert_dir = os.path.join(cfgmod.DATA_DIR, "certs")
+    os.makedirs(cert_dir, exist_ok=True)
+    cert_path = os.path.join(cert_dir, "localhost.crt")
+    key_path = os.path.join(cert_dir, "localhost.key")
+    if os.path.isfile(cert_path) and os.path.isfile(key_path):
+        return cert_path, key_path
+
+    try:
+        from datetime import datetime, timedelta, timezone
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+
+        private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+        now = datetime.now(timezone.utc)
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(private_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=825))
+            .add_extension(x509.SubjectAlternativeName([
+                x509.DNSName("localhost"), x509.IPAddress(__import__("ipaddress").ip_address("127.0.0.1")),
+                x509.IPAddress(__import__("ipaddress").ip_address("::1")),
+            ]), critical=False)
+            .sign(private_key, hashes.SHA256())
+        )
+        key_bytes = private_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        cert_bytes = certificate.public_bytes(serialization.Encoding.PEM)
+        # 原子写入，避免并发启动留下半截证书。
+        for path, content in ((key_path, key_bytes), (cert_path, cert_bytes)):
+            temp_path = path + ".tmp"
+            with open(temp_path, "wb") as handle:
+                handle.write(content)
+            os.replace(temp_path, path)
+        try:
+            os.chmod(key_path, 0o600)
+        except OSError:
+            pass
+        return cert_path, key_path
+    except Exception as exc:
+        raise RuntimeError("无法生成本机 HTTPS 回调证书；请安装 cryptography 并重试：%s" % exc) from exc

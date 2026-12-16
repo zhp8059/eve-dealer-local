@@ -8,9 +8,12 @@ CORS 不需要 —— 前端由同一个服务提供，同源。
 from __future__ import annotations
 
 import json
+import html
+import ipaddress
 import mimetypes
 import os
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -1923,6 +1926,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guard_request(self) -> bool:
         """返回 True 表示已拦截（响应已发出）。"""
+        # Host 可由任意 HTTP 客户端伪造；额外确认 TCP 对端确实是 loopback。
+        try:
+            peer = ipaddress.ip_address((self.client_address or ("",))[0].split("%", 1)[0])
+            peer_is_loopback = peer.is_loopback
+        except (ValueError, IndexError, AttributeError):
+            peer_is_loopback = False
+        if not peer_is_loopback:
+            self._send(403, "只允许本机连接", "text/plain; charset=utf-8")
+            return True
         if not self._host_allowed():
             utils.log("已拒绝 Host=%r 的请求（只接受本机来源）", self.headers.get("Host"))
             self._send(403, "只接受来自本机的访问（Host 校验未通过）",
@@ -1999,10 +2011,13 @@ class Handler(BaseHTTPRequestHandler):
 
 def _result_page(ok: bool, title: str, message: str, redirect: str = None) -> str:
     color = "#3ddc84" if ok else "#ff5c5c"
+    title = html.escape(str(title), quote=True)
+    message = html.escape(str(message), quote=True)
     script = ""
     if redirect:
-        script = ("<script>setTimeout(function(){location.href=%r;},900);</script>"
-                  % redirect)
+        # redirect 目前由内部代码生成，仍以 JSON 字符串安全嵌入 JS。
+        target = json.dumps(str(redirect), ensure_ascii=True).replace("</", "<\\/")
+        script = "<script>setTimeout(function(){location.href=%s;},900);</script>" % target
     return """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <title>%s</title>
@@ -2024,11 +2039,24 @@ def _result_page(ok: bool, title: str, message: str, redirect: str = None) -> st
 # ==========================================================================
 
 def create_server(config: dict, host: str = None, port: int = None):
+    host = host or config.get("host", "127.0.0.1")
+    # 当前服务没有用户认证，允许非 loopback 监听会把角色令牌和 ESI 数据暴露到局域网。
+    # 即使请求头伪造 Host/Origin，也不能把它们当作网络访问控制。
+    normalized_host = str(host).strip().lower().strip("[]")
+    try:
+        loopback = normalized_host == "localhost" or ipaddress.ip_address(normalized_host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise ValueError("安全限制：本地服务只能绑定 loopback 地址；当前配置为 %r" % host)
     app = App(config)
     handler = type("BoundHandler", (Handler,), {"app": app})
-    host = host or config.get("host", "127.0.0.1")
     port = int(port or config.get("port", 8420))
-    server = ThreadingHTTPServer((host, port), handler)
+    server_class = ThreadingHTTPServer
+    if ":" in normalized_host:
+        server_class = type("IPv6ThreadingHTTPServer", (ThreadingHTTPServer,),
+                            {"address_family": socket.AF_INET6})
+    server = server_class((host, port), handler)
     server.daemon_threads = True
     return server, app
 
@@ -2036,7 +2064,10 @@ def create_server(config: dict, host: str = None, port: int = None):
 def serve(config: dict, host: str = None, port: int = None, open_browser: bool = True):
     server, app = create_server(config, host, port)
     host, port = server.server_address[:2]
-    url = "http://%s:%d/" % (host if host != "0.0.0.0" else "127.0.0.1", port)
+    display_host = host if host != "0.0.0.0" else "127.0.0.1"
+    if ":" in display_host and not display_host.startswith("["):
+        display_host = "[%s]" % display_host
+    url = "http://%s:%d/" % (display_host, port)
     utils.log("=" * 62)
     utils.log(" %s v%s 已启动", APP_NAME, __version__)
     utils.log(" 界面地址：%s", url)
