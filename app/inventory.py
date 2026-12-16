@@ -277,7 +277,7 @@ class IndustryData:
         return totals
 
     def inventory_view(self, scope: str, query: str = "", limit: int = 500,
-                       location_id=None) -> dict:
+                       location_id=None, offset=0, local=False) -> dict:
         sql = ("SELECT a.type_id, SUM(a.quantity) AS quantity, COUNT(*) AS stacks,"
                " MAX(a.location_id) AS location_id, MIN(a.location_flag) AS location_flag"
                " FROM assets a")
@@ -295,19 +295,19 @@ class IndustryData:
             params.append(int(location_id))
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " GROUP BY a.type_id ORDER BY SUM(a.quantity) DESC LIMIT ?"
-        params.append(int(limit))
+        sql += " GROUP BY a.type_id ORDER BY SUM(a.quantity) DESC, a.type_id LIMIT ? OFFSET ?"
+        params.extend((int(limit), int(offset)))
         rows = [dict(r) for r in self.store.q(sql, params)]
         names = self.store.type_names([r["type_id"] for r in rows])
         types = self.store.types_by_ids([r["type_id"] for r in rows])
         locations = [r["location_id"] for r in rows if r.get("location_id")]
-        location_names = self.location_names(locations)
+        location_names = self.store.location_names(locations) if local else self.location_names(locations)
         # 资产所在地点常是玩家建筑（id ≥ 1e12），/universe/names/ 不认它们，
         # 得走 /universe/structures/{id}/（需要停靠权限）。以前这里漏了这一步，
         # 库存的「位置」列就一直显示成一串裸 ID。
         unresolved = {int(i) for i in locations
                       if i and int(i) >= 1_000_000_000_000 and not location_names.get(int(i))}
-        if unresolved:
+        if unresolved and not local:
             viewer = None
             if scope and str(scope).startswith("char:"):
                 try:

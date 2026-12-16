@@ -373,7 +373,7 @@ class ESI:
             except urllib.error.URLError as exc:
                 self.stats["errors"] += 1
                 last_error = exc
-                if retryable and attempt < attempts:
+                if retryable and not isinstance(exc.reason, PermissionError) and attempt < attempts:
                     wait = min(2 ** attempt + random.random(), 15)
                     self.stats["sleep_seconds"] += wait
                     utils.log("ESI 网络错误 %s，%.1f 秒后重试", exc.reason, wait)

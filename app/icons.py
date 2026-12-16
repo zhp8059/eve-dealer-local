@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import queue
 import threading
 import urllib.error
 import urllib.request
@@ -32,6 +33,9 @@ class IconCache:
         self._photos = {}          # (type_id, size) -> PhotoImage，避免被垃圾回收
         self._lock = threading.Lock()
         self._failed = set()
+        self.pending = set()
+        self.requests = queue.Queue(512)
+        self.started = False
 
     # ------------------------------------------------------------------
     def path_for(self, type_id: int, size: int = 32) -> str:
@@ -78,12 +82,31 @@ class IconCache:
 
     def prefetch(self, type_ids, size: int = 32) -> None:
         """后台把一批图标补齐（不阻塞界面）。"""
-        def worker():
+        with self._lock:
+            if not self.started:
+                self.started = True
+                for _ in range(4):
+                    threading.Thread(target=self._worker, daemon=True).start()
             for tid in type_ids:
-                self.download(tid, size)
-        threading.Thread(target=worker, daemon=True).start()
+                key = (int(tid), size)
+                if key in self.pending or key in self._failed:
+                    continue
+                try:
+                    self.requests.put_nowait(key)
+                except queue.Full:
+                    break
+                self.pending.add(key)
 
-    # ------------------------------------------------------------------
+    def _worker(self):
+        while True:
+            key = self.requests.get()
+            try:
+                self.download(*key, timeout=5)
+            finally:
+                with self._lock:
+                    self.pending.discard(key)
+                self.requests.task_done()
+
     def photo(self, tkroot, type_id: int, size: int = 32, download: bool = True):
         """给 tkinter 用的 PhotoImage。
 
