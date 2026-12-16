@@ -265,9 +265,37 @@ class SDE:
     # ------------------------------------------------------------------
     # 导入
     # ------------------------------------------------------------------
+    def import_local(self, path):
+        with self._lock:
+            if self._running:
+                raise RuntimeError("已有导入任务在运行中")
+            self._running = True
+            self._cancel = False
+        try:
+            self._set(stage="import", percent=0, started=utils.now(), finished=None,
+                      message="正在导入本地 SDE", detail="", error=None)
+            result = self.import_zip(path, source="local-sde")
+            self._set(stage="done", percent=100, finished=utils.now(),
+                      message="本地 SDE 导入完成", build=result["build"])
+            return result
+        except Exception as exc:
+            self._set(stage="error", finished=utils.now(), message="本地导入失败", error=str(exc))
+            raise
+        finally:
+            with self._lock:
+                self._running = False
+
     def import_zip(self, zip_path: str, source: str = "ccp-sde") -> dict:
         langs = tuple(self.config.get("sde_languages") or ["zh", "en"])
-        zf = zipfile.ZipFile(zip_path)
+        with zipfile.ZipFile(zip_path) as zf:
+            required = {"types.jsonl", "groups.jsonl", "categories.jsonl",
+                        "blueprints.jsonl", "marketGroups.jsonl"}
+            missing = required.difference(zf.namelist())
+            if missing:
+                raise ValueError("SDE 缺少文件：" + "、".join(sorted(missing)))
+            return self._import_archive(zf, source, langs)
+
+    def _import_archive(self, zf, source, langs):
         names = set(zf.namelist())
         total_bytes = sum(i.file_size for i in zf.infolist())
         processed = [0]
@@ -539,6 +567,8 @@ class SDE:
             self._flush(conn, "npc_corporations", rows)
             counts["npc_corporations"] = len(rows)
 
+            if not all(counts.get(k) for k in ("categories", "groups", "market_groups", "types", "blueprints")):
+                raise ValueError("SDE 核心数据为空，已取消导入")
             # ---------- 版本信息 ----------
             build = {}
             if "_sde.jsonl" in names:
@@ -574,13 +604,15 @@ class SDE:
             counted = _Counted(raw)
             stream = io.TextIOWrapper(counted, encoding="utf-8")
             last_report = time.time()
-            for line in stream:
+            for number, line in enumerate(stream, 1):
                 if self._cancel:
                     raise RuntimeError("SDE 导入已取消")
-                try:
-                    yield json.loads(line)
-                except Exception:
-                    continue
+                if not line.isspace():
+                    try:
+                        record = json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        raise ValueError(f"{name} 第 {number} 行格式错误") from exc
+                    yield record
                 if processed is not None:
                     now = time.time()
                     if now - last_report > 0.5:

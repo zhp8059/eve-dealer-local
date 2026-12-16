@@ -369,7 +369,7 @@ class IndustrialApp:
 
         # 左：市场分组树
         left = ttk.Frame(body)
-        ttk.Label(left, text="所有物品（按游戏的市场分组）", padding=(2, 4)).pack(anchor="w")
+        ttk.Label(left, text="市场目录    ·    Ctrl+F 搜索中英文", padding=(2, 4)).pack(anchor="w")
         search_row = ttk.Frame(left)
         search_row.pack(fill="x", pady=(0, 4))
         self.item_search = tk.StringVar(value="")
@@ -379,6 +379,11 @@ class IndustrialApp:
                    command=self.search_items).pack(side="left", padx=(4, 0))
         ttk.Button(search_row, text="×", width=2,
                    command=self.clear_item_search).pack(side="left", padx=(2, 0))
+        def focus_search(event):
+            self.item_search_entry.focus_set()
+            self.item_search_entry.selection_range(0, "end")
+            return "break"
+        self.root.bind("<Control-f>", focus_search)
         self.item_search_entry.bind("<Return>", self.search_items)
         self.item_search_entry.bind("<KP_Enter>", self.search_items)
         self.item_search_entry.bind("<Escape>", self.clear_item_search)
@@ -396,7 +401,19 @@ class IndustrialApp:
         # 标签页行加大（用户要求"这一行加大"）：更宽的内边距 + 更大字号
         try:
             style = ttk.Style(self.root)
-            style.configure("TNotebook.Tab", padding=(16, 9),
+            style.theme_use("clam")
+            self.root.configure(background="#eef3f8")
+            style.configure(".", background="#eef3f8", foreground="#19344b",
+                            font=("Microsoft YaHei UI", 9))
+            style.configure("TButton", background="#ffffff", padding=(6, 4), bordercolor="#c7d6e2")
+            style.map("TButton", background=[("pressed", "#badcec"), ("active", "#d9eef9")])
+            style.configure("Treeview.Heading", background="#dce8f2", padding=5,
+                            font=("Microsoft YaHei UI", 9, "bold"))
+            style.configure("Treeview", background="white", fieldbackground="white")
+            for widget in ("Treeview", "TNotebook.Tab"):
+                style.map(widget, background=[("selected", "#096b85")],
+                          foreground=[("selected", "white")])
+            style.configure("TNotebook.Tab", padding=(10, 8),
                             font=("Microsoft YaHei UI", 10))
             # 物品列表用 32px 图标；默认 20px 行高会让图标和文字上下错位
             style.configure("Treeview", rowheight=36)
@@ -407,7 +424,7 @@ class IndustrialApp:
 
         # --- 标签 1：物品列表（带本地图标）---
         list_tab = ttk.Frame(self.notebook)
-        self.title_label = ttk.Label(list_tab, text="请选择左侧分组", padding=(2, 4))
+        self.title_label = ttk.Label(list_tab, text="选择左侧分组或按 Ctrl+F 搜索，选中物品后按 Enter 打开", padding=(2, 4))
         self.title_label.pack(anchor="w")
         cols = ("group", "blueprint")
         self.items = ttk.Treeview(list_tab, columns=cols, show="tree headings", selectmode="browse")
@@ -422,6 +439,7 @@ class IndustrialApp:
         self.items.pack(side="left", fill="both", expand=True)
         ivs.pack(side="right", fill="y")
         self.items.bind("<Double-1>", self.on_item_activate)
+        self.items.bind("<Return>", self.on_item_activate)
         self.notebook.add(list_tab, text="物品")
 
         # --- 标签 2：蓝图计算 ---
@@ -1176,7 +1194,7 @@ class IndustrialApp:
             self.on_select()
         else:
             self.items.delete(*self.items.get_children())
-            self.title_label.configure(text="请选择左侧分组")
+            self.title_label.configure(text="选择左侧分组或按 Ctrl+F 搜索，选中物品后按 Enter 打开")
 
     def fill_items(self, rows):
         self.items.delete(*self.items.get_children())
@@ -2187,7 +2205,7 @@ class IndustrialApp:
 
         def work():
             try:
-                result = self.core.sde.import_zip(path, source="local-sde")
+                result = self.core.sde.import_local(path)
                 build = result.get("build") if isinstance(result, dict) else {}
                 msg = "SDE 导入完成：构建 %s（%s 秒）" % (
                     (build or {}).get("build_number") or "—",

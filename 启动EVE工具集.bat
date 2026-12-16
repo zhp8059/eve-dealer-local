@@ -15,6 +15,9 @@ rem ============================================================
 set "PY=%~dp0runtime\python.exe"
 set "PYW=%~dp0runtime\pythonw.exe"
 
+if exist "runtime\tcl\tcl8.6\init.tcl" set "TCL_LIBRARY=runtime/tcl/tcl8.6"
+if exist "runtime\tcl\tk8.6\tk.tcl" set "TK_LIBRARY=runtime/tcl/tk8.6"
+
 if not exist "%PY%" (
   set "PY=python.exe"
   set "PYW=pythonw.exe"
