@@ -31,6 +31,7 @@ internal static class Checks
                 bool rejected=false;
                 try{await Login.Verify(jwt,"other",[key]);}catch(InvalidOperationException){rejected=true;}
                 Require(rejected,"audience");
+                List<Holding> holdings=[];
                 var item = new Item(34,"三钛合金","Tritanium","矿物",1);
                 var p = new Limits(100,5,0,0,0);
                 var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
@@ -66,6 +67,42 @@ internal static class Checks
                             chars[1].Assets==0 && chars[1].Blueprints==2,"character isolation");
                         Require(chars[0].Describe().Contains("已记录    个人资产") &&
                             chars[0].Describe().Contains("缺少    个人蓝图") && chars[1].Describe().Contains("未知"),"scope labels");
+                        using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString()))
+                        {
+                            db.Open();
+                            using var cmd=db.CreateCommand();
+                            cmd.CommandText="""
+                                ALTER TABLE characters ADD COLUMN corporation_id;
+                                UPDATE characters SET corporation_id=1;
+                                DROP TABLE assets;
+                                DROP TABLE blueprints;
+                                CREATE TABLE assets(scope,item_id,type_id,quantity,location_id,location_flag,fetched_at);
+                                CREATE TABLE blueprints(scope,item_id,type_id,quantity,material_efficiency,time_efficiency,runs,location_id,location_flag,fetched_at);
+                                CREATE TABLE types(type_id,name,name_en);
+                                INSERT INTO types VALUES(1,'容器','Box'),(2,'蓝图','Blueprint');
+                                CREATE TABLE solar_systems(system_id,name);
+                                INSERT INTO solar_systems VALUES(9,'吉他');
+                                CREATE TABLE stations(station_id,name,solar_system_id);
+                                INSERT INTO stations VALUES(6,'四号站',9);
+                                CREATE TABLE structures(structure_id,name,solar_system_id);
+                                CREATE TABLE corp_structures(structure_id,name,solar_system_id);
+                                CREATE TABLE industry_jobs(scope,blueprint_id,activity,status);
+                                INSERT INTO industry_jobs VALUES('char:1',30,'制造','active');
+                                INSERT INTO assets VALUES('char:1',10,1,1,11,'内',0),('char:1',11,1,1,6,'外',0),
+                                    ('char:2',10,1,1,77,'仓',0),('corp:1',10,1,1,10,'循环',0);
+                                INSERT INTO blueprints VALUES('char:1',30,2,-1,10,20,-1,10,'库',0),
+                                    ('char:1',31,2,-2,5,4,0,10,'库',0),('char:2',30,2,-2,8,6,7,10,'库',0);
+                                """;
+                            cmd.ExecuteNonQuery();
+                        }
+                        holdings=Holding.Read(file);
+                        var original=holdings.Single(h=>h.Kind=="原图 BPO");
+                        Require(original.Remaining=="无限" && original.Job.Contains("制造") &&
+                            original.Place=="吉他 / 四号站 / 容器 #11 · 外 / 容器 #10 · 内 / 库","nested BPO");
+                        Require(holdings.Single(h=>h.Id==31).Remaining=="0","zero BPC");
+                        Require(holdings.Any(h=>h.Scope=="char:2" && h.Id==30 && h.Runs==7 &&
+                            h.Job=="无已知占用" && h.Matches("#77")),"scope location");
+                        Require(holdings.Any(h=>h.Owner=="军团 · X" && h.Place.Contains("循环")),"cycle");
                         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                         svc.Save(file,1,now,1,new(){[1]=new(34,false,1,5,1)});
                         svc.Save(file,2,now,1,new(){[2]=new(34,true,5,5,1)});
@@ -77,6 +114,20 @@ internal static class Checks
                 }
                 var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
                 w.Show();
+                if(holdings.Count>0)
+                {
+                    var inventory=w.HoldingsWindow(holdings);
+                    inventory.ShowInTaskbar=false;
+                    inventory.Opacity=0;
+                    inventory.Show();
+                    var panel=(System.Windows.Controls.DockPanel)inventory.Content;
+                    var table=(System.Windows.Controls.DataGrid)panel.Children[^1];
+                    Require(table.Items.Count==3,"all blueprints");
+                    var filter=(System.Windows.Controls.WrapPanel)panel.Children[0];
+                    ((System.Windows.Controls.ComboBox)filter.Children[0]).SelectedIndex=4;
+                    Require(table.Items.Count==4,"inventory");
+                    inventory.Close();
+                }
                 await w.LoadData(null);
                 Require(w.Table.Items.Count>50000 && Icons.Get(1002)!=null,"catalog/icons");
                 Require(w.Overview.IsVisible && w.Total.Text!="","overview");
