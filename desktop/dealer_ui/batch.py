@@ -32,6 +32,9 @@ class Batch(DealerWindow):
         actions.pack(fill="x")
         ttk.Button(actions,text="复制 EVE 多买",command=self.copy).pack(side="left")
         ttk.Button(actions,text="导出采购清单",command=self.export).pack(side="left")
+        from .insights import planning
+        ttk.Button(actions,text="分层成本与异地销售",command=lambda:planning(self)).pack(side="left")
+        ttk.Button(actions,text="当前角色排程",command=lambda:planning(self,True)).pack(side="left")
         box,self.table=self.make_tree(self,[(k,k,w,"w") for k,w in zip(["材料","需求","抵扣","采购","单价","价源"],[230,90,90,90,110,140])])
         box.pack(fill="both",expand=True)
         for v in (self.scope,self.location,self.freight):

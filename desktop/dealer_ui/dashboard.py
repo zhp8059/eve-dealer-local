@@ -112,7 +112,7 @@ class Dashboard(DealerWindow):
         for tree in self.tables.values():tree.delete(*tree.get_children())
         self.hints["notes"].configure(text="本地缓存 · 可在角色与军团总览记录资产快照" if data["notes"] else "暂无待办事项")
         for row in data["notes"]:
-            self.tables["notes"].insert("","end",values=("—",row[1],"—",row[3]) if hide else row)
+            self.tables["notes"].insert("","end",values=("—",row[1],"—","—") if hide else row)
         scan=data["rank"]
         self.hints["rank"].configure(text=scan.get("label") or "请在利润排行中扫描产品，按预计利润展示正收益候选")
         for n,c,v,p,m in scan.get("rows",[]):

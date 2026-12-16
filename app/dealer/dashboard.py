@@ -33,11 +33,16 @@ def summary(core):
     build=db.sde_build() or {}
     if not db.sde_ready():notes.insert(0,("数据中心","请先导入 SDE","设置",""))
     if not personal:notes.append(("角色","登录后刷新角色数据","可先使用离线工具",""))
+    from .insights import competitors
+    notes.extend(competitors(db))
     watch=db.kv_get("route_watch",{}) or {}
     for key,target in watch.items():
         if "/" not in key:continue
         region,tid=key.split("/",1)
-        row=db.q1("SELECT t.name,m.buy,m.updated_at FROM market_stats m JOIN types t ON m.type_id=t.type_id WHERE m.region_id=? AND m.type_id=? AND m.buy>=?",(region,tid,target))
+        row=db.q1("""SELECT t.name,max(h.price) buy,s.stamp updated_at FROM hub_orders h
+            JOIN types t USING(type_id) JOIN hub_sync s USING(region)
+            WHERE h.region=? AND h.type_id=? AND h.buy=1 AND h.price>=?
+            AND s.stamp>=strftime('%s','now')-900 GROUP BY h.type_id""",(region,tid,target))
         if row:
             import time
             when=time.strftime("%m-%d %H:%M",time.localtime(row["updated_at"] or 0))

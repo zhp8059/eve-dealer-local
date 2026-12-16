@@ -1,5 +1,6 @@
 """Public trade data. Publish one complete hub in a single SQLite transaction."""
 import math
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 from .config import REGIONS
@@ -26,27 +27,50 @@ class MarketSnapshotService:
         now = int(time.time())
         if not force and old and 0 <= now-old[0] < 900:
             return
-        page, pages, rows = 1, None, {}
-        while pages is None or page <= pages:
+        pages, rows, seen = None, {}, set()
+        def fetch(page):
             check()
-            response = self.core.esi.request("GET", f"/markets/{region}/orders/",
+            return self.core.esi.request("GET", f"/markets/{region}/orders/",
                 params={"order_type":"all", "page":page}, cache=False, timeout=25, retries=2)
+        def process(page,response):
+            nonlocal pages
             headers = {k.lower():v for k,v in response["headers"].items()}
             count = int(headers.get("x-pages", 0))
             orders = response["data"]
             if count < 1 or count != (pages or count) or not isinstance(orders,list) or not orders:
                 raise ValueError(f"第 {page} 页不完整或总页数变化")
             pages = count
+            # A live order can straddle pages while the book changes. Never double count it.
+            page_ids = {int(o["order_id"]) for o in orders}
+            if not page_ids.difference(seen):
+                raise ValueError(f"第 {page} 页完全重复")
+            seen.update(page_ids)
             for o in orders:
                 if int(o["location_id"]) != hub["station_id"]:
                     continue
                 oid, tid = int(o["order_id"]), int(o["type_id"])
                 qty, price = int(o["volume_remain"]), float(o["price"])
-                if qty <= 0 or price <= 0 or not math.isfinite(price) or oid in rows:
-                    raise ValueError("订单异常或跨页重复，请重试")
+                if qty < 0 or price <= 0 or not math.isfinite(price):
+                    raise ValueError(f"第 {page} 页订单价格或数量无效")
+                if oid in rows:
+                    previous = rows[oid]
+                    if (tid,int(o["is_buy_order"])) != previous[1:3]:
+                        raise ValueError("订单标识冲突")
+                    qty=min(qty,previous[4])
+                    price=(min if o["is_buy_order"] else max)(price,previous[3])
+                if not qty:
+                    rows.pop(oid,None)
+                    continue
                 rows[oid] = (region,tid,int(o["is_buy_order"]),price,qty,max(1,int(o.get("min_volume",1))),oid)
             report(hub["name"],page,pages)
-            page += 1
+        process(1,fetch(1))
+        with ThreadPoolExecutor(max_workers=6,thread_name_prefix="market") as pool:
+            for start in range(2,pages+1,24):
+                check()
+                group=range(start,min(start+24,pages+1))
+                for page,response in zip(group,pool.map(fetch,group)):
+                    check()
+                    process(page,response)
         if not rows:
             raise ValueError("目标站没有有效订单")
         check()
@@ -111,6 +135,8 @@ class SyncCoordinator:
             ORDER BY max(price)-p DESC LIMIT 30""",(a,b))
         ids = [int(k.split("/")[1]) for k in store.kv_get("route_watch",{}) if k.startswith(f"{b}/")]
         ids = list(dict.fromkeys(ids+[r[0] for r in candidates]))
+        from .dealer.insights import record
+        self.step("保存盘口样本",lambda:record(store,a,b,ids))
         for i,tid in enumerate(ids,1):
             self.check()
             key = f"history/{b}/{tid}"

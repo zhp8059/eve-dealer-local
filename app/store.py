@@ -231,6 +231,9 @@ CREATE TABLE IF NOT EXISTS prices (
     updated_at     INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS gates(origin INTEGER,dest INTEGER,PRIMARY KEY(origin,dest));
+CREATE TABLE IF NOT EXISTS route_samples(origin INTEGER,dest INTEGER,type_id INTEGER,stamp INTEGER,
+    depth BLOB,PRIMARY KEY(origin,dest,type_id,stamp));
 CREATE TABLE IF NOT EXISTS hub_orders(
  region INTEGER, type_id INTEGER, buy INTEGER, price REAL, qty INTEGER, minimum INTEGER,
  order_id INTEGER, PRIMARY KEY(region,type_id,buy,order_id)) WITHOUT ROWID;
