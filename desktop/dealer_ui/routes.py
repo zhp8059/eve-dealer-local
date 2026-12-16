@@ -2,7 +2,7 @@ import time,tkinter as tk
 from tkinter import ttk,simpledialog
 from app.hub_sync import HUBS,pair
 from app.dealer import trade
-from app.dealer.routes import opportunities,history
+from app.dealer.routes import history
 from .base import DealerWindow
 
 
@@ -123,10 +123,14 @@ class Routes(DealerWindow):
         self.scan()
 
     def scan(self,refresh=False):
+        if getattr(self,"pending_scan",None):
+            self.after_cancel(self.pending_scan)
+            self.pending_scan=None
         if self._worker:
-            self.after(180,lambda:self.scan(refresh))
+            self.pending_scan=self.after(180,lambda:self.scan(refresh))
             return
         route=[self.regions[w.get()] for w in self.pair]
+        self.previous_selection=self.table.selection()
         self.rows={}
         self.render()
         if route[0]==route[1]:
@@ -153,7 +157,8 @@ class Routes(DealerWindow):
         def done(result):
             rows,why=result
             self.rows={str(r["type_id"]):r for r in rows}
-            self.info.configure(text=f"{len(rows):,} 项 · "+why)
+            time_hint=time.strftime("%m-%d %H:%M",time.localtime(rows[0]["stamp"])) if rows else ""
+            self.info.configure(text=f"{len(rows):,} 项 · ESI {time_hint} · "+why,wraplength=900)
             self.page=0
             self.render()
         self.run_async("扫描空间站订单",lambda:trade.scan(self.store,p,listing,query,flags,route),done,
@@ -173,12 +178,16 @@ class Routes(DealerWindow):
 
     def render(self):
         from desktop.widgets import ordered
-        selected=self.table.selection()
+        selected=self.table.selection() or getattr(self,"previous_selection",())
         self.table.delete(*self.table.get_children())
         self.points=[]
         self.note.configure(text="")
         plot(self.canvas,[])
         order=ordered(self.rows,self.keys,lambda i,k:self.rows[i][k])
+        if getattr(self,"previous_selection",None) and order:
+            if self.previous_selection[0] in order:
+                self.page=order.index(self.previous_selection[0])//100
+            self.previous_selection=None
         self.counter.configure(text=f"{self.page+1} / {max(1,(len(order)+99)//100)}")
         if hasattr(self.table,"sortable"):
             self.table.sortable.keys=self.keys
@@ -207,7 +216,8 @@ class Routes(DealerWindow):
         win.title("装货建议 · "+self.mode.get())
         summary="   ".join(f"{label} {sum(r[k] for r in items):,.2f}" for label,k in
                            [("含运费投入","cost"),("预计净利","net"),("体积 m³","space")])
-        ttk.Label(win,text=summary,padding=10).pack()
+        usage=f"资金利用率 {sum(r['cost'] for r in items)/self.options['cash']:.1%}    货舱利用率 {sum(r['space'] for r in items)/self.options['cargo']:.1%}"
+        ttk.Label(win,text=summary+"\n"+usage,padding=10).pack()
         lines="\n".join(f"{r['name']}\t{r['qty']}" for r in items)
         box=tk.Text(win,width=64,height=20)
         box.insert("1.0",lines)
@@ -221,8 +231,9 @@ class Routes(DealerWindow):
                     writer.writerow(["物品","数量","投入","净利润","体积"])
                     writer.writerows([r[k] for k in ("name","qty","cost","net","space")] for r in items)
         route=pair(self.store)
+        mode=self.mode.get()
         def save():
-            self.store.kv_set("manifest/"+str(int(time.time())),dict(route=route,items=items))
+            self.store.kv_set("manifest/"+str(int(time.time())),dict(route=route,mode=mode,items=items))
             win.title("装货建议 · 已保存")
         ttk.Button(win,text="复制多买",command=lambda:(self.clipboard_clear(),self.clipboard_append(lines))).pack(side="left")
         ttk.Button(win,text="导出 CSV",command=export).pack(side="left")

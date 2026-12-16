@@ -255,10 +255,10 @@ class SDE:
                     done += len(chunk)
                     percent = int(done * 100 / total) if total else 0
                     speed = done / 1048576 / max(time.time() - started, 0.01)
-                    self._set(stage="download", percent=max(1, min(percent, 99)),
+                    self._set(stage="download", percent=max(1, min(percent, 99)) if total else 0,
                               message="正在下载 SDE",
                               detail="%s / %s  (%.1f MB/s)" % (
-                                  utils.size_human(done), utils.size_human(total), speed))
+                                  utils.size_human(done), utils.size_human(total) if total else "未知大小", speed))
         if total and done != total:
             raise IOError("下载不完整")
         with zipfile.ZipFile(dest + ".part") as archive:

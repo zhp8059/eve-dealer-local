@@ -231,6 +231,8 @@ CREATE TABLE IF NOT EXISTS prices (
     updated_at     INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS stock_age(scope TEXT,type_id INTEGER,qty INTEGER,changed INTEGER,checked INTEGER,
+    PRIMARY KEY(scope,type_id));
 CREATE TABLE IF NOT EXISTS gates(origin INTEGER,dest INTEGER,PRIMARY KEY(origin,dest));
 CREATE TABLE IF NOT EXISTS route_samples(origin INTEGER,dest INTEGER,type_id INTEGER,stamp INTEGER,
     depth BLOB,PRIMARY KEY(origin,dest,type_id,stamp));
@@ -1315,6 +1317,8 @@ class Store:
                     "SELECT * FROM market_stats WHERE region_id=? AND type_id IN (%s)" % marks,
                     [int(region_id)] + part):
                 out[row["type_id"]] = dict(row)
+        from .hub_sync import PriceService
+        PriceService.supplement(self,int(region_id),ids,out)
         return out
 
     def put_market_history(self, type_id: int, region_id: int, rows) -> int:
@@ -1487,14 +1491,21 @@ class Store:
     def replace_assets(self, scope: str, rows) -> int:
         ts = utils.now()
         c = self.conn()
-        c.execute("DELETE FROM assets WHERE scope=?", (scope,))
-        c.executemany(
-            "INSERT OR REPLACE INTO assets(scope,item_id,type_id,quantity,location_id,"
-            "location_flag,location_type,is_singleton,fetched_at) VALUES(?,?,?,?,?,?,?,?,?)",
-            [(scope, r.get("item_id"), r.get("type_id"), r.get("quantity"), r.get("location_id"),
-              r.get("location_flag"), r.get("location_type"), 1 if r.get("is_singleton") else 0, ts)
-             for r in rows])
-        c.commit()
+        with c:
+            c.execute("DELETE FROM assets WHERE scope=?", (scope,))
+            c.executemany(
+                "INSERT OR REPLACE INTO assets(scope,item_id,type_id,quantity,location_id,"
+                "location_flag,location_type,is_singleton,fetched_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                [(scope, r.get("item_id"), r.get("type_id"), r.get("quantity"), r.get("location_id"),
+                  r.get("location_flag"), r.get("location_type"), 1 if r.get("is_singleton") else 0, ts)
+                 for r in rows])
+            c.execute("""INSERT INTO stock_age(scope,type_id,qty,changed,checked)
+                SELECT scope,type_id,SUM(quantity),?,? FROM assets WHERE scope=? GROUP BY type_id
+                ON CONFLICT(scope,type_id) DO UPDATE SET
+                changed=CASE WHEN qty=excluded.qty THEN changed ELSE excluded.changed END,
+                qty=excluded.qty,checked=excluded.checked""",(ts,ts,scope))
+            c.execute("""DELETE FROM stock_age WHERE scope=? AND type_id NOT IN
+                (SELECT type_id FROM assets WHERE scope=?)""",(scope,scope))
         return len(rows)
 
     def assets_of(self, scope: str):

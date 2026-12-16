@@ -32,6 +32,10 @@ class Dashboard(DealerWindow):
                         command=lambda k=key:self._main_window().go(k),pady=8)
             b.grid(row=0,column=i,sticky="ew",padx=4)
             self.cards.append((b,label))
+        self.card_order=self.store.kv_get("card_order",list(range(len(self.cards))))
+        self.suppressed=set(self.store.kv_get("hidden_cards",[]))
+        self.arrange()
+        ttk.Button(bar,text="卡片布局",command=self.layout_dialog).pack(side="right")
         self.trend=ttk.Frame(self,padding=5)
         top=ttk.Frame(self.trend)
         top.pack(fill="x")
@@ -53,6 +57,9 @@ class Dashboard(DealerWindow):
           ("notes","待办",["所属","事项","对象","时间"]),
           ("rank","生产候选",["产品","成本","税费后收入","预计利润","回报率"]),
           ("market","贸易候选",["商品","采购价","卖出价","数量上限","预计净利"]),
+          ("owners","资产与资金",["角色或军团","钱包","库存估值","在售估值","订单","工业项目","空闲蓝图","资金占用率"]),
+          ("stagnant","积压观察",["所属","物品","数量","未变天数"]),
+          ("plans","运输计划",["保存时间","路线","模式","物品种类","资金","体积 m³","预计利润"]),
           ("favorites","我的收藏",["类型 ID","名称","英文名"]),
           ("recent","最近查看",["类型 ID","名称","英文名"])]:
             frame=ttk.Frame(body)
@@ -64,6 +71,38 @@ class Dashboard(DealerWindow):
             self.tables[key]=tree
             tree.bind("<Double-1>",lambda e,k=key:self.activate(k))
         self.refresh()
+
+    def arrange(self):
+        if sorted(self.card_order)!=list(range(len(self.cards))):
+            self.card_order=list(range(len(self.cards)))
+        line=self.cards[0][0].master
+        for i,(button,_) in enumerate(self.cards):
+            button.grid_remove()
+            line.columnconfigure(i,weight=0,uniform="")
+        for col,i in enumerate(k for k in self.card_order if k not in self.suppressed):
+            line.columnconfigure(col,weight=1,uniform="metric")
+            self.cards[i][0].grid(row=0,column=col,sticky="ew",padx=4)
+
+    def layout_dialog(self):
+        win=tk.Toplevel(self)
+        win.title("工作台卡片")
+        def change(i,delta):
+            idx=self.card_order.index(i)
+            if delta:
+                self.card_order.insert(max(0,idx+delta),self.card_order.pop(idx))
+            else:
+                self.suppressed.symmetric_difference_update({i})
+            self.store.kv_set("card_order",self.card_order)
+            self.store.kv_set("hidden_cards",sorted(self.suppressed))
+            self.arrange()
+            draw()
+        def draw():
+            for w in win.winfo_children():w.destroy()
+            for n,i in enumerate(self.card_order):
+                ttk.Label(win,text=self.cards[i][1],padding=8).grid(row=n,column=0,sticky="w")
+                for c,(label,d) in enumerate([("上移",-1),("下移",1),("显示" if i in self.suppressed else "隐藏",0)],1):
+                    ttk.Button(win,text=label,command=lambda a=i,b=d:change(a,b)).grid(row=n,column=c)
+        draw()
 
     def activate(self,key):
         app=self._main_window()
@@ -77,6 +116,17 @@ class Dashboard(DealerWindow):
                 app.items.selection_set("t%d"%tid)
                 app.items.focus("t%d"%tid)
                 app.go("物品")
+        elif key=="plans" and sel:
+            from .insights import report
+            plan=self.store.kv_get(sel[0])
+            lines=[f"{r['name']}    × {r['qty']:,}" for r in plan["items"]]
+            report(self,"装货记录 · 请在出发前重新核价",lines)
+        elif key=="market" and sel:
+            app.go("routes")
+            routes=app._module_panels["routes"]
+            routes.query.delete(0,"end")
+            routes.query.insert(0,sel[0])
+            routes.scan()
         elif key in ("rank","market","notes"):
             app.go({"rank":"利润排行","market":"routes","notes":"overview"}[key])
 
@@ -119,7 +169,24 @@ class Dashboard(DealerWindow):
             self.tables["rank"].insert("","end",values=(n,money(c),money(v),money(p),f"{m:.1f}%"))
         self.hints["market"].configure(text=("当前路线" if hide else data["route"]) + (" · "+data["why"] if not data["market"] else " · 即时成交估算"))
         for row in data["market"]:
-            self.tables["market"].insert("","end",values=(row["name"],money(row["ask"]),money(row["bid"]),row["qty"],money(row["net"])))
+            self.tables["market"].insert("","end",iid=str(row["type_id"]),values=(row["name"],money(row["ask"]),money(row["bid"]),row["qty"],money(row["net"])))
+        from app.hub_sync import HUBS
+        self.hints["owners"].configure(text="资金占用率 =（库存估值 + 在售估值）÷（库存估值 + 在售估值 + 钱包）。无余额记录时留空。")
+        for owner in data["owners"]:
+            busy=owner["inventory_value"]+owner["orders_value"]
+            ratio=f"{busy/(busy+owner['cash']):.1%}" if owner["known_cash"] and busy+owner["cash"]>0 and not hide else "—"
+            self.tables["owners"].insert("","end",values=(owner["name"],money(owner["cash"] if owner["known_cash"] else None),
+                money(owner["inventory_value"]),money(owner["orders_value"]),owner["open_orders"] if owner["open_orders"] is not None else "—",owner["running"],owner["free"],ratio))
+        self.hints["stagnant"].configure(text="自本版首次同步起，比较各次同步的库存总量。列出连续 30 天以上数量未变的前 500 项，期间交易可能未被观测。")
+        for values in data["stagnant"]:
+            self.tables["stagnant"].insert("","end",values=values)
+        self.hints["plans"].configure(text="最近 50 份装货方案 · 双击查看历史清单，出发前请刷新行情")
+        for key,plan in data["plans"]:
+            when=time.strftime("%m-%d %H:%M",time.localtime(int(key.split("/")[1])))
+            route=" → ".join(HUBS[i]["name"] for i in plan["route"])
+            items=plan["items"]
+            self.tables["plans"].insert("","end",iid=key,values=(when,route,plan.get("mode","—"),len(items),
+                money(sum(r["cost"] for r in items)),f"{sum(r['space'] for r in items):,.2f}",money(sum(r["net"] for r in items))))
         for key in ("favorites","recent"):
             self.hints[key].configure(text="在物品页收藏商品或打开蓝图计算，双击此处记录返回物品页")
             ids=list(dict.fromkeys(data[key]))

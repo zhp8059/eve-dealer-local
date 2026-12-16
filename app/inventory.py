@@ -277,7 +277,7 @@ class IndustryData:
         return totals
 
     def inventory_view(self, scope: str, query: str = "", limit: int = 500,
-                       location_id=None, offset=0, local=False) -> dict:
+                       location_id=None, offset=0, local=False, sort_keys=()) -> dict:
         sql = ("SELECT a.type_id, SUM(a.quantity) AS quantity, COUNT(*) AS stacks,"
                " MAX(a.location_id) AS location_id, MIN(a.location_flag) AS location_flag"
                " FROM assets a")
@@ -295,7 +295,22 @@ class IndustryData:
             params.append(int(location_id))
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " GROUP BY a.type_id ORDER BY SUM(a.quantity) DESC, a.type_id LIMIT ? OFFSET ?"
+        sql += " GROUP BY a.type_id"
+        sort_fields={"name":"t.name COLLATE NOCASE","type_id":"a.type_id","quantity":"a.quantity",
+                     "stacks":"a.stacks","location_id":"a.location_id","location_flag":"a.location_flag",
+                     "location_name":"coalesce(st.name,cs.name,station.name,sys.name)",
+                     "total_volume":"t.volume*a.quantity","volume":"t.volume","packaged_volume":"t.packaged_volume"}
+        keys=[(sort_fields[k],reverse) for k,reverse in sort_keys if k in sort_fields]
+        if keys:
+            sql=("SELECT a.* FROM ("+sql+") a LEFT JOIN types t USING(type_id) "
+                 "LEFT JOIN structures st ON st.structure_id=a.location_id "
+                 "LEFT JOIN corp_structures cs ON cs.structure_id=a.location_id "
+                 "LEFT JOIN stations station ON station.station_id=a.location_id "
+                 "LEFT JOIN solar_systems sys ON sys.system_id=a.location_id ORDER BY "
+                 +", ".join(expr+(" DESC" if desc else " ASC")+" NULLS LAST" for expr,desc in keys)
+                 +",a.type_id LIMIT ? OFFSET ?")
+        else:
+            sql += " ORDER BY SUM(a.quantity) DESC, a.type_id LIMIT ? OFFSET ?"
         params.extend((int(limit), int(offset)))
         rows = [dict(r) for r in self.store.q(sql, params)]
         names = self.store.type_names([r["type_id"] for r in rows])
@@ -587,7 +602,7 @@ class IndustryData:
     # 汇总：把所有相关数据一次性拉全
     # ------------------------------------------------------------------
     def refresh_all(self, character_id: int, include_corporation: bool = True,
-                    include_assets: bool = True, progress=None) -> dict:
+                    include_assets: bool = True, progress=None, cancel=None) -> dict:
         character_id = int(character_id)
         character = self.character(character_id)
         report = {"character_id": character_id, "steps": []}
@@ -624,6 +639,7 @@ class IndustryData:
 
         total = len(jobs)
         for index, (name, fn) in enumerate(jobs, 1):
+            if cancel: cancel()
             step(name, fn)
             if progress:
                 try:
