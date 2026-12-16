@@ -117,6 +117,12 @@ PRICE_SOURCE_CODE_BY_LABEL = dict((label, code) for code, label in PRICE_SOURCE_
 from app.dealer.dashboard import net_sale
 from desktop.navigation import Navigation
 
+from desktop.widgets import page, wheel, SortableTable
+
+ROUNDING = {"ceil":"向上取整","floor":"向下取整","round":"四舍五入"}
+SCOPES = {"products":"仅成品","all":"全部物品"}
+
+
 class IndustrialApp(Navigation):
     """主窗口：左侧市场分组树 + 右侧物品列表（与游戏一致的浏览方式）。"""
 
@@ -229,9 +235,10 @@ class IndustrialApp(Navigation):
 
     def _build_module_tab(self):
         """功能模块页：左侧模块导航，右侧在当前窗口内显示模块。"""
-        tab = ttk.Frame(self.notebook)
-        self.module_tab = tab
-        self.notebook.add(tab, text="功能模块")
+        tab = page(self.notebook)
+        self.module_tab = tab.shell
+        self.module_page = tab
+        self.notebook.add(tab.shell, text="功能模块")
         self.module_content = ttk.Frame(tab)
         self.module_content.pack(fill="both",expand=True)
         self.module_placeholder = ttk.Label(self.module_content)
@@ -268,9 +275,18 @@ class IndustrialApp(Navigation):
             pass
         panel.pack(fill="both", expand=True)
         self._current_module = key
+        self.module_page.viewport.yview_moveto(0)
+        self.module_page.viewport.xview_moveto(0)
+        self.root.after_idle(self.module_page.reflow)
         self.status.set("功能模块：%s" % (entry.get("label") or key))
 
     def _build_body(self):
+        self.root.bind_all("<MouseWheel>",wheel,add="+")
+        def map_table(event):
+            table=event.widget
+            if isinstance(table,ttk.Treeview) and table["columns"] and not hasattr(table,"sortable"):
+                SortableTable(table,self.store)
+        self.root.bind_class("Treeview","<Map>",map_table,add="+")
         self.routes(self.root)
         body = ttk.Panedwindow(self.root, orient="horizontal")
         body.pack(fill="both", expand=True, padx=8, pady=(0, 4))
@@ -332,7 +348,7 @@ class IndustrialApp(Navigation):
         self.notebook.pack(fill="both", expand=True)
 
         # --- 标签 1：物品列表（带本地图标）---
-        list_tab = ttk.Frame(self.notebook)
+        list_tab = page(self.notebook)
         list_header=ttk.Frame(list_tab)
         list_header.pack(fill="x")
         ttk.Button(list_header,text="收藏 / 取消收藏",command=self.favorite).pack(side="right")
@@ -352,10 +368,10 @@ class IndustrialApp(Navigation):
         ivs.pack(side="right", fill="y")
         self.items.bind("<Double-1>", self.on_item_activate)
         self.items.bind("<Return>", self.on_item_activate)
-        self.notebook.add(list_tab, text="物品")
+        self.notebook.add(list_tab.shell, text="物品")
 
         # --- 标签 2：蓝图计算 ---
-        calc_tab = ttk.Frame(self.notebook, padding=8)
+        calc_tab = page(self.notebook, padding=8)
         self.calc_title = ttk.Label(calc_tab, text="双击左侧物品即可计算（或选中后点「计算」）",
                                     font=("Microsoft YaHei UI", 10, "bold"))
         self.calc_title.pack(anchor="w")
@@ -502,10 +518,10 @@ class IndustrialApp(Navigation):
         self.mats.configure(yscrollcommand=mvs.set)
         self.mats.pack(side="left", fill="both", expand=True)
         mvs.pack(side="right", fill="y")
-        self.notebook.add(calc_tab, text="蓝图计算")
+        self.notebook.add(calc_tab.shell, text="蓝图计算")
 
         # --- 标签 3：研究模拟 ---
-        res_tab = ttk.Frame(self.notebook, padding=8)
+        res_tab = page(self.notebook, padding=8)
         self.res_title = ttk.Label(res_tab, text="选中物品后点「模拟」（用它的蓝图原本）",
                                   font=("Microsoft YaHei UI", 10, "bold"))
         self.res_title.pack(anchor="w")
@@ -568,10 +584,10 @@ class IndustrialApp(Navigation):
         self.res_rows.configure(yscrollcommand=rvs.set)
         self.res_rows.pack(side="left", fill="both", expand=True)
         rvs.pack(side="right", fill="y")
-        self.notebook.add(res_tab, text="研究模拟")
+        self.notebook.add(res_tab.shell, text="研究模拟")
 
         # --- 标签 4：工业项目 ---
-        jobs_tab = ttk.Frame(self.notebook, padding=8)
+        jobs_tab = page(self.notebook, padding=8)
         jbar = ttk.Frame(jobs_tab)
         jbar.pack(anchor="w", fill="x")
         ttk.Button(jbar, text="从 ESI 刷新", command=self.refresh_data).pack(side="left")
@@ -589,10 +605,10 @@ class IndustrialApp(Navigation):
         self.jobs_tree.configure(yscrollcommand=jvs.set)
         self.jobs_tree.pack(side="left", fill="both", expand=True)
         jvs.pack(side="right", fill="y")
-        self.notebook.add(jobs_tab, text="工业项目")
+        self.notebook.add(jobs_tab.shell, text="工业项目")
 
         # --- 标签 5：库存 ---
-        inv_tab = ttk.Frame(self.notebook, padding=8)
+        inv_tab = page(self.notebook, padding=8)
         bar2 = ttk.Frame(inv_tab)
         bar2.pack(anchor="w", pady=(0, 4))
         ttk.Label(bar2, text="查看范围").pack(side="left")
@@ -625,13 +641,13 @@ class IndustrialApp(Navigation):
         self.inv_tree.configure(yscrollcommand=ivs2.set)
         self.inv_tree.pack(side="left", fill="both", expand=True)
         ivs2.pack(side="right", fill="y")
-        self.notebook.add(inv_tab, text="库存")
+        self.notebook.add(inv_tab.shell, text="库存")
 
 
 
 
         # --- 标签 8：生产规划 ---
-        plan_tab = ttk.Frame(self.notebook, padding=8)
+        plan_tab = page(self.notebook, padding=8)
         pbar = ttk.Frame(plan_tab)
         pbar.pack(anchor="w")
         ttk.Label(pbar, text="用「物品」里选中的东西制定生产计划　流程数").pack(side="left")
@@ -675,10 +691,10 @@ class IndustrialApp(Navigation):
         self.plan_tree.configure(yscrollcommand=pvs.set)
         self.plan_tree.pack(side="left", fill="both", expand=True)
         pvs.pack(side="right", fill="y")
-        self.notebook.add(plan_tab, text="生产规划")
+        self.notebook.add(plan_tab.shell, text="生产规划")
 
         # --- 标签 9：利润排行 ---
-        rank_tab = ttk.Frame(self.notebook, padding=8)
+        rank_tab = page(self.notebook, padding=8)
         rbar = ttk.Frame(rank_tab)
         rbar.pack(anchor="w", fill="x")
         ttk.Label(rbar, text="排序方式").pack(side="left")
@@ -714,10 +730,10 @@ class IndustrialApp(Navigation):
         self.rank_tree.configure(yscrollcommand=rvs2.set)
         self.rank_tree.pack(side="left", fill="both", expand=True)
         rvs2.pack(side="right", fill="y")
-        self.notebook.add(rank_tab, text="利润排行")
+        self.notebook.add(rank_tab.shell, text="利润排行")
 
         # --- 标签 10：价格对比 ---
-        cmp_tab = ttk.Frame(self.notebook, padding=8)
+        cmp_tab = page(self.notebook, padding=8)
         cbar = ttk.Frame(cmp_tab)
         cbar.pack(anchor="w", fill="x")
         ttk.Label(cbar, text="物品名称").pack(side="left")
@@ -746,10 +762,16 @@ class IndustrialApp(Navigation):
         self.cmp_tree.configure(yscrollcommand=cvs.set)
         self.cmp_tree.pack(side="left", fill="both", expand=True)
         cvs.pack(side="right", fill="y")
-        self.notebook.add(cmp_tab, text="价格对比")
+        self.notebook.add(cmp_tab.shell, text="价格对比")
 
         # --- 标签 6：设置 ---
-        set_tab = ttk.Frame(self.notebook, padding=10)
+        settings = ttk.Notebook(self.notebook)
+        def section(name):
+            content=page(settings,12)
+            settings.add(content.shell,text=name)
+            return content
+        set_tab=section("数据与缓存")
+        data_tab=set_tab
         row = 0
 
         ttk.Label(set_tab, text="数据库", font=("Microsoft YaHei UI", 10, "bold")).grid(
@@ -760,6 +782,8 @@ class IndustrialApp(Navigation):
                    command=self.rebuild_database).grid(row=row, column=0, sticky="w",
                                                        pady=(2, 12)); row += 1
 
+        set_tab=section("市场")
+        row=0
         ttk.Label(set_tab, text="市场与价源", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
         mkt_grid = ttk.Frame(set_tab)
@@ -772,12 +796,12 @@ class IndustrialApp(Navigation):
         ttk.Label(mkt_grid, text="采购价来源").grid(row=0, column=2, sticky="w", padx=(0, 4))
         self.price_source_var = tk.StringVar(value="jita_sell")
         ttk.Combobox(mkt_grid, textvariable=self.price_source_var, width=14, state="readonly",
-                     values=("adjusted", "jita_sell", "jita_buy", "average", "custom")).grid(
+                     values=[PRICE_SOURCE_LABEL_BY_CODE[c] for c in ("adjusted", "jita_sell", "jita_buy", "average", "custom")]).grid(
             row=0, column=3, sticky="w", padx=(0, 14))
         ttk.Label(mkt_grid, text="盘口查询范围").grid(row=0, column=4, sticky="w", padx=(0, 4))
         self.market_scope_var = tk.StringVar(value="products")
         ttk.Combobox(mkt_grid, textvariable=self.market_scope_var, width=12, state="readonly",
-                     values=("products", "all")).grid(row=0, column=5, sticky="w", padx=(0, 14))
+                     values=[SCOPES[c] for c in ("products", "all")]).grid(row=0, column=5, sticky="w", padx=(0, 14))
         ttk.Button(mkt_grid, text="保存", command=self.save_market_settings).grid(
             row=0, column=6, sticky="w")
         source_labels = [label for _code, label in PRICE_SOURCE_CHOICES]
@@ -802,6 +826,8 @@ class IndustrialApp(Navigation):
         self.market_info = ttk.Label(set_tab, text="", justify="left", foreground="#888")
         self.market_info.grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 12)); row += 1
 
+        set_tab=section("工业与发明")
+        row=0
         ttk.Label(set_tab, text="工业计算参数", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
         param_grid = ttk.Frame(set_tab)
@@ -823,7 +849,7 @@ class IndustrialApp(Navigation):
         ttk.Label(param_grid, text="材料取整").grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.rounding_var = tk.StringVar(value="ceil")
         ttk.Combobox(param_grid, textvariable=self.rounding_var, width=12, state="readonly",
-                     values=("ceil", "floor", "round")).grid(row=2, column=1, sticky="w",
+                     values=[ROUNDING[c] for c in ("ceil", "floor", "round")]).grid(row=2, column=1, sticky="w",
                                                              pady=(6, 0))
         self.include_job_cost_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(param_grid, text="计入任务费用", variable=self.include_job_cost_var).grid(
@@ -864,6 +890,8 @@ class IndustrialApp(Navigation):
                   text="合同分析的发明成本会使用所选解码器；仍需自行考虑 T1 拷贝成本"
                   ).pack(side="left", padx=(8, 0))
 
+        set_tab=data_tab
+        row=4
         ttk.Label(set_tab, text="静态数据（SDE）", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
         self.sde_info = ttk.Label(set_tab, text="", justify="left")
@@ -895,6 +923,8 @@ class IndustrialApp(Navigation):
         ttk.Button(set_tab, text="预取常用物品图标（后台）",
                    command=self.prefetch_icons).grid(row=row, column=0, sticky="w", pady=(2, 12))
         row += 1
+        set_tab=section("角色授权")
+        row=0
         ttk.Label(set_tab, text="登录与令牌", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
         self.token_info = ttk.Label(set_tab, text="", justify="left")
@@ -946,6 +976,8 @@ class IndustrialApp(Navigation):
         self.cache_info = ttk.Label(set_tab, text="", justify="left", foreground="#888")
         self.cache_info.grid(row=row, column=0, columnspan=3, sticky="w"); row += 1
 
+        set_tab=section("日志与关于")
+        row=0
         ttk.Label(set_tab, text="日志 / 报错信息", font=("Microsoft YaHei UI", 10, "bold")).grid(
             row=row, column=0, sticky="w"); row += 1
         self.log_info = ttk.Label(set_tab, text="", justify="left")
@@ -953,7 +985,7 @@ class IndustrialApp(Navigation):
         ttk.Button(set_tab, text="打开日志文件夹（出问题请把这个目录发我）",
                    command=self.open_logs).grid(row=row, column=0, sticky="w", pady=(2, 12))
         self._build_module_tab()
-        self.notebook.add(set_tab, text="设置")
+        self.notebook.add(settings, text="设置")
         # 「关于」不再单独占标签页，并入「设置」页底部（用户要求）
         row += 1
         ttk.Label(set_tab, text="关于", font=("Microsoft YaHei UI", 10, "bold")).grid(
@@ -2089,7 +2121,7 @@ class IndustrialApp(Navigation):
                 except Exception:
                     st = None
                 if isinstance(st, dict):
-                    state = str(st.get("state") or st.get("status") or st)[:40]
+                    state = ("已登录" if st.get("logged_in") else "未登录") if "logged_in" in st else str(st.get("state") or st.get("status") or "待检查")
                 elif st is not None:
                     state = str(st)[:40]
                 token_lines.append("角色 %s（%s）：%s" % (c.get("name"), cid, state))
@@ -2858,7 +2890,7 @@ class IndustrialApp(Navigation):
             if var is not None:
                 var.set(("%g" % float(cfg.get(key) or 0)))
         try:
-            self.rounding_var.set(str(cfg.get("material_rounding") or "ceil"))
+            self.rounding_var.set(ROUNDING.get(str(cfg.get("material_rounding") or "ceil"),ROUNDING["ceil"]))
         except Exception:
             pass
         try:
@@ -2877,7 +2909,7 @@ class IndustrialApp(Navigation):
                 values[key] = float(raw)
             except ValueError:
                 problems.append("%s 不是数字：%r" % (key, raw))
-        values["material_rounding"] = self.rounding_var.get() or "ceil"
+        values["material_rounding"] = {v:k for k,v in ROUNDING.items()}.get(self.rounding_var.get(),self.rounding_var.get()) or "ceil"
         values["include_job_cost"] = bool(self.include_job_cost_var.get())
         values["include_job_tax"] = bool(self.include_job_tax_var.get())
         if problems:
@@ -3115,8 +3147,8 @@ class IndustrialApp(Navigation):
         if label and hasattr(self, "region_var"):
             self.region_var.set(label)
         try:
-            self.price_source_var.set(str(self.config.get("price_source") or "jita_sell"))
-            self.market_scope_var.set(str(self.config.get("market_scope") or "products"))
+            self.price_source_var.set(PRICE_SOURCE_LABEL_BY_CODE.get(str(self.config.get("price_source") or "jita_sell"),PRICE_SOURCE_LABEL_BY_CODE["jita_sell"]))
+            self.market_scope_var.set(SCOPES.get(str(self.config.get("market_scope") or "products"),SCOPES["products"]))
             self.material_price_source_var.set(PRICE_SOURCE_LABEL_BY_CODE.get(
                 str(self.config.get("material_price_source") or ""), "跟随采购价来源"))
             self.product_price_source_var.set(PRICE_SOURCE_LABEL_BY_CODE.get(
@@ -3128,7 +3160,7 @@ class IndustrialApp(Navigation):
             self.market_info.configure(text="当前星域：%s　本地物价：调整价 %s 条（更新于 %s）"
                                             % (summ.get("region_name") or "—",
                                                (summ.get("prices") or {}).get("entries"),
-                                               (summ.get("prices") or {}).get("updated_at") or "—"))
+                                               time.strftime("%Y-%m-%d %H:%M",time.localtime(float(summ["prices"]["updated_at"]))) if (summ.get("prices") or {}).get("updated_at") else "—"))
         except Exception as exc:
             self.market_info.configure(text="读取本地物价概览失败：%s" % str(exc)[:60])
 
@@ -3141,12 +3173,12 @@ class IndustrialApp(Navigation):
         key, rid, name = chosen
         self.config["region_key"] = key
         self.config["region_id"] = int(rid)
-        self.config["price_source"] = self.price_source_var.get() or "jita_sell"
+        self.config["price_source"] = {v:k for k,v in PRICE_SOURCE_LABEL_BY_CODE.items()}.get(self.price_source_var.get(),self.price_source_var.get()) or "jita_sell"
         self.config["material_price_source"] = PRICE_SOURCE_CODE_BY_LABEL.get(
             self.material_price_source_var.get(), "")
         self.config["product_price_source"] = PRICE_SOURCE_CODE_BY_LABEL.get(
             self.product_price_source_var.get(), "")
-        self.config["market_scope"] = self.market_scope_var.get() or "products"
+        self.config["market_scope"] = {v:k for k,v in SCOPES.items()}.get(self.market_scope_var.get(),self.market_scope_var.get()) or "products"
         try:
             cfgmod.save_config(self.config)
             note = "已保存到 config.json"
