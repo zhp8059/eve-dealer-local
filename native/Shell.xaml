@@ -1,0 +1,80 @@
+<Window x:Class="Dealer.Shell" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:p="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
+ Title="EVE 工具集   ·   C# Preview 0.1.0" Width="1240" Height="780" MinWidth="670" MinHeight="450"
+ WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" FontSize="14" Background="#0B1220" Foreground="#E5EDF7">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#194B72"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="Padding" Value="16,8"/><Setter Property="Margin" Value="0,4,8,4"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#216A98"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".75"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="Background" Value="#101B2D"/><Setter Property="Foreground" Value="#F2F7FF"/>
+   <Setter Property="BorderBrush" Value="#355373"/><Setter Property="CaretBrush" Value="White"/>
+   <Setter Property="Padding" Value="9,6"/><Setter Property="Margin" Value="0,4,12,4"/>
+  </Style>
+  <Style TargetType="p:DataGridColumnHeader">
+   <Setter Property="Background" Value="#1E3652"/><Setter Property="Foreground" Value="#B9D8F3"/>
+   <Setter Property="Padding" Value="10,9"/><Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style TargetType="DataGridCell"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell">
+   <Border Background="{TemplateBinding Background}" Padding="10,2"><ContentPresenter VerticalAlignment="Center"/></Border>
+  </ControlTemplate></Setter.Value></Setter></Style>
+ </Window.Resources>
+ <DockPanel Margin="22,16">
+  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+   <TextBlock Text="EVE   工具集" FontWeight="Bold" FontSize="23" VerticalAlignment="Center" Margin="0,0,24,0"/>
+   <Button Content="打开旧版数据库" DockPanel.Dock="Right" x:Name="OpenButton" Click="Open"/>
+   <TextBox x:Name="Query" ToolTip="按中文、英文、分组或完整类型 ID 搜索   Ctrl+F" TextChanged="Filter"/>
+  </DockPanel>
+  <TextBlock DockPanel.Dock="Bottom" x:Name="SourceLabel" TextWrapping="Wrap" Foreground="#9CAFC5" Margin="0,10,0,0"/>
+  <ProgressBar DockPanel.Dock="Bottom" IsIndeterminate="True" Height="4" x:Name="Busy" Foreground="#44C8DC" Visibility="Collapsed"/>
+  <WrapPanel DockPanel.Dock="Top">
+   <Button Content="物品数据库" x:Name="Library" Click="Switch"/>
+   <Button Content="跨星域即时成交" x:Name="Market" Click="Switch"/>
+   <TextBlock Text="搜索中文、英文、分组或类型 ID    Ctrl+F" VerticalAlignment="Center" Foreground="#9CAFC5" Margin="12,0"/>
+  </WrapPanel>
+  <Border DockPanel.Dock="Top" x:Name="Options" Background="#152238" Padding="14,10" CornerRadius="6" Margin="0,8" Visibility="Collapsed">
+   <StackPanel>
+    <WrapPanel VerticalAlignment="Center">
+     <ComboBox x:Name="Origin" Width="106" Height="32"/>
+     <Button Content="⇄" ToolTip="交换起点与终点" Margin="8,4" Click="Reverse"/>
+     <ComboBox x:Name="Destination" Width="106" Height="32"/>
+     <CheckBox x:Name="History" Foreground="#F0B44C" Content="历史回放" VerticalAlignment="Center" Margin="18,0"/>
+     <Button Content="计算机会" x:Name="Calculate" Click="Run" Background="#176CA9"/>
+     <Button Content="取消" x:Name="Stop" Click="Cancel" IsEnabled="False"/>
+    </WrapPanel>
+    <WrapPanel Margin="0,8,0,0">
+     <StackPanel><TextBlock Text="可用资金 ISK"/><TextBox x:Name="Cash" Width="156" Text="100000000"/></StackPanel>
+     <StackPanel><TextBlock Text="货舱 m³"/><TextBox x:Name="Cargo" Width="115" Text="10000"/></StackPanel>
+     <StackPanel><TextBlock Text="销售税 %"/><TextBox x:Name="Tax" Width="94" Text="1.5"/></StackPanel>
+     <StackPanel><TextBlock Text="双边滑点 %"/><TextBox x:Name="Slip" Width="94" Text="1"/></StackPanel>
+     <StackPanel><TextBlock Text="运费 ISK/m³"/><TextBox x:Name="Freight" Width="115" Text="0"/></StackPanel>
+    </WrapPanel>
+    <TextBlock Text="每行独立使用全部预算，利润不可直接相加。历史回放按当前近 30 天均价过滤异常价。" TextWrapping="Wrap" Foreground="#9CAFC5"/>
+   </StackPanel>
+  </Border>
+  <DockPanel DockPanel.Dock="Top" Margin="0,8,0,10">
+   <TextBlock x:Name="CountLabel" DockPanel.Dock="Right" Foreground="#56D6BE" Margin="8,0"/>
+   <TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="#F0B44C"/>
+  </DockPanel>
+  <DataGrid x:Name="Table" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column" RowHeight="38"
+    EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" GridLinesVisibility="None"
+    Background="#101B2D" RowBackground="#101B2D" AlternatingRowBackground="#142338" BorderThickness="0"
+    Foreground="#E5EDF7" FrozenColumnCount="0" ClipboardCopyMode="IncludeHeader">
+   <DataGrid.Columns>
+    <DataGridTemplateColumn Width="52" CanUserSort="False"><DataGridTemplateColumn.CellTemplate>
+     <DataTemplate><Grid><TextBlock Text="◇" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#587896"/>
+      <Image Source="{Binding Icon}" Height="30" Width="30"/></Grid></DataTemplate>
+    </DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+   </DataGrid.Columns>
+  </DataGrid>
+ </DockPanel>
+</Window>

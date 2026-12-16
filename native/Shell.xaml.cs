@@ -1,0 +1,181 @@
+using System.IO;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using Microsoft.Win32;
+
+namespace Dealer;
+
+public partial class Shell : Window
+{
+    static readonly Dictionary<string,int> Hubs = new() {
+        ["吉他"]=10000002, ["艾玛"]=10000043, ["多迪谢"]=10000032, ["伦斯"]=10000030, ["赫克"]=10000042
+    };
+    Item[] items = [];
+    List<Deal> deals = [];
+    string? path;
+    bool market;
+    CancellationTokenSource? scan;
+    int revision;
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
+        var app = new Application();
+        if (args.FirstOrDefault() == "--self-test") return Checks.Run(args);
+        var window = new Shell();
+        var local = Path.Combine(AppContext.BaseDirectory,"data","industry.db");
+        window.Loaded += async (_,_) => {
+            await window.LoadData(null);
+            if (File.Exists(local)) await window.LoadData(local);
+        };
+        return app.Run(window);
+    }
+
+    public Shell()
+    {
+        InitializeComponent();
+        Origin.ItemsSource = Hubs.Keys.ToArray();
+        Destination.ItemsSource = Hubs.Keys.ToArray();
+        Origin.SelectedIndex = 0;
+        Destination.SelectedIndex = 1;
+        Origin.SelectionChanged += (_,_) => InvalidateDeals();
+        Destination.SelectionChanged += (_,_) => InvalidateDeals();
+        foreach (var field in new[]{Cash,Cargo,Tax,Slip,Freight})
+            field.TextChanged += (_,_) => InvalidateDeals();
+        History.Click += (_,_) => InvalidateDeals();
+        PreviewKeyDown += (_,e) => {
+            if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+            { Query.Focus(); Query.SelectAll(); e.Handled = true; }
+        };
+        Closed += (_,_) => scan?.Cancel();
+        Switch(Library,new());
+    }
+
+    void Switch(object sender, RoutedEventArgs e)
+    {
+        market = sender == Market;
+        Library.IsEnabled = market;
+        Market.IsEnabled = !market;
+        Options.Visibility = market ? Visibility.Visible : Visibility.Collapsed;
+        Table.Items.SortDescriptions.Clear();
+        Table.ItemsSource = null;
+        Table.FrozenColumnCount = 0;
+        while (Table.Columns.Count > 1) Table.Columns.RemoveAt(1);
+        void Col(string title, string prop, int width, string? format=null)
+        {
+            Table.Columns.Add(new DataGridTextColumn { Header=title, Width=width,
+                Binding=new Binding(prop){ StringFormat=format }, SortMemberPath=prop });
+        }
+        Col("物品名称", market ? "Item.Name" : "Name", 240);
+        Table.FrozenColumnCount = 2;
+        if (market)
+        {
+            Col("净利润 ISK","Net",145,"N2"); Col("回报率","Roi",105,"P2");
+            Col("成交量","Qty",115,"N0"); Col("买入均价","Ask",140,"N2");
+            Col("卖出均价","Bid",140,"N2"); Col("总成本","Cost",145,"N2");
+            Col("货舱 m³","Space",115,"N2"); Col("利润 / m³","Density",140,"N2");
+            Col("提示","Note",150);
+        }
+        else
+        {
+            Col("类型 ID","Id",115); Col("英文名称","English",328);
+            Col("所属分组","Group",220); Col("包装优先 m³","Size",160,"#,0.####");
+        }
+        UpdateRows();
+    }
+
+    void InvalidateDeals()
+    {
+        scan?.Cancel();
+        deals = [];
+        tradeStatus = path == null ? "打开已同步双站订单的 industry.db 即可计算。" : "选择路线和参数后点击计算机会。";
+        UpdateRows();
+    }
+    string tradeStatus = "";
+    void UpdateRows()
+    {
+        revision++;
+        string q = Query.Text.Trim();
+        var sorts = Table.Items.SortDescriptions.ToArray();
+        if (market) Table.ItemsSource = q == "" ? deals : deals.Where(d=>d.Item.Matches(q)).ToList();
+        else Table.ItemsSource = q == "" ? items : items.Where(i=>i.Matches(q)).ToArray();
+        if (sorts.Length > 0 && Table.Items.SortDescriptions.Count == 0)
+            foreach (var sort in sorts) Table.Items.SortDescriptions.Add(sort);
+        foreach (var col in Table.Columns)
+            col.SortDirection = sorts.Any(s=>s.PropertyName == col.SortMemberPath)
+                ? sorts.First(s=>s.PropertyName == col.SortMemberPath).Direction : null;
+        CountLabel.Text = $"{Table.Items.Count:N0} 条";
+        Status.Text = market ? tradeStatus : "点击表头排序   ·   Shift 追加排序   ·   Ctrl+C 复制";
+    }
+    async void Filter(object sender, TextChangedEventArgs e)
+    {
+        int current = ++revision;
+        await Task.Delay(90);
+        if (current == revision) UpdateRows();
+    }
+
+    async void Open(object sender, RoutedEventArgs e)
+    {
+        var file = new OpenFileDialog { Filter="EVE 数据库|*.db;*.sqlite;*.sqlite3" };
+        if (file.ShowDialog(this)==true) await LoadData(file.FileName);
+    }
+
+    internal async Task LoadData(string? file)
+    {
+        OpenButton.IsEnabled = Calculate.IsEnabled = false;
+        Busy.Visibility = Visibility.Visible;
+        try
+        {
+            items = await Task.Run(()=>Data.Catalog(file));
+            path = file;
+            SourceLabel.Text = file == null ? "内置 SDE   ·   离线浏览   ·   可打开原版 data 目录中的 industry.db" : "只读   ·   " + file;
+            InvalidateDeals();
+        }
+        catch (Exception ex) { SourceLabel.Text = "打开失败，仍使用之前的数据。 " + ex.Message; }
+        finally { Busy.Visibility = Visibility.Collapsed; OpenButton.IsEnabled = Calculate.IsEnabled = true; }
+    }
+
+    void Reverse(object sender, RoutedEventArgs e) =>
+        (Origin.SelectedIndex,Destination.SelectedIndex) = (Destination.SelectedIndex,Origin.SelectedIndex);
+
+    void Cancel(object sender, RoutedEventArgs e) => scan?.Cancel();
+    async void Run(object sender, RoutedEventArgs e) => await Compute();
+    internal async Task Compute()
+    {
+        if (path == null) { InvalidateDeals(); return; }
+        using var source = scan = new();
+        OpenButton.IsEnabled = Calculate.IsEnabled = false;
+        Stop.IsEnabled = true;
+        Busy.Visibility = Visibility.Visible;
+        tradeStatus = "正在核对双站订单并逐档计算…";
+        deals = [];
+        UpdateRows();
+        try
+        {
+            static decimal Value(TextBox box) => decimal.Parse(box.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture);
+            var p = new Limits(Value(Cash),Value(Cargo),Value(Tax),Value(Slip),Value(Freight));
+            int a = Hubs[(string)Origin.SelectedItem], b = Hubs[(string)Destination.SelectedItem];
+            bool old = History.IsChecked == true;
+            var result = await Task.Run(()=>Data.Scan(path,items,a,b,p,old,source.Token));
+            source.Token.ThrowIfCancellationRequested();
+            deals = result.Deals;
+            tradeStatus = result.Status;
+        }
+        catch (OperationCanceledException) { tradeStatus = "计算已取消，请重新计算。"; }
+        catch (FormatException) { tradeStatus = "请填写非负数字，小数点用英文句点。"; }
+        catch (Exception ex) { tradeStatus = "无法计算，请检查原版数据库和参数。 " + ex.Message; }
+        finally
+        {
+            scan = null;
+            Stop.IsEnabled = false;
+            Busy.Visibility = Visibility.Collapsed;
+            OpenButton.IsEnabled = Calculate.IsEnabled = true;
+            UpdateRows();
+        }
+    }
+}
+

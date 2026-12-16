@@ -1,0 +1,65 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Dealer;
+
+internal static class Checks
+{
+    public static int Run(string[] args)
+    {
+        static void Require(bool ok, string test)
+        {
+            if (!ok) throw new InvalidOperationException(test);
+        }
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        var app = Application.Current;
+        app.Dispatcher.InvokeAsync(async () => {
+            try
+            {
+                var item = new Item(34,"三钛合金","Tritanium","矿物",1);
+                var p = new Limits(100,5,0,0,0);
+                var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
+                Require(deal is { Qty:5, Cost:56, Net:19 }, "minimum rollback");
+                Require(Trade.Match(item,[new(10,5,4)],[new(15,3)],p,0)==null,"ask minimum");
+                Require(Trade.Match(item,[new(10,4)],[new(20,4)],new(24,10,10,10,1),0)?.Net==8.4m,"fees");
+                Require(item.Matches("TRIT") && item.Matches("34") && item.Matches("三钛"),"search");
+                var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
+                w.Show();
+                await w.LoadData(null);
+                Require(w.Table.Items.Count>50000 && Icons.Get(1002)!=null,"catalog/icons");
+                w.Table.Items.SortDescriptions.Add(new("Id",System.ComponentModel.ListSortDirection.Descending));
+                w.Query.Text="Tritanium";
+                await Task.Delay(180);
+                Require(w.Table.Items.Count>0 && w.Table.Items.Count<500,"filter");
+                Require(w.Table.Items.Cast<Item>().Select(i=>i.Id).SequenceEqual(w.Table.Items.Cast<Item>().Select(i=>i.Id).OrderDescending()),"numeric sort");
+                w.Query.Clear();
+                if (args.Length>1)
+                {
+                    await w.LoadData(args[1]);
+                    w.Market.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    await w.Compute();
+                    if (w.Status.Text.Contains("已过期")) Require(w.Table.Items.Count==0,"old quotes");
+                    w.History.IsChecked=true;
+                    var watch = Stopwatch.StartNew();
+                    await w.Compute();
+                    Console.WriteLine($"scan-ms={watch.ElapsedMilliseconds} {w.Status.Text} rows={w.Table.Items.Count}");
+                    Require(w.Table.Items.Count>0,"no results");
+                    foreach (Deal d in w.Table.Items)
+                        Console.WriteLine(FormattableString.Invariant($"{d.Item.Id},{d.Qty},{d.Cost},{d.Net}"));
+                    w.Cash.Text="0";
+                    Require(w.Table.Items.Count==0,"stale results");
+                    w.Library.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(w.Table.Items.Count>50000,"return to items");
+                }
+                Console.WriteLine("PASS");
+                app.Shutdown(0);
+            }
+            catch (Exception ex) { Console.WriteLine(ex); app.Shutdown(1); }
+        });
+        return app.Run();
+    }
+}
+
+
