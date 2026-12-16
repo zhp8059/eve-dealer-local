@@ -34,6 +34,25 @@ internal static class Checks
                     string file=System.IO.Path.GetTempFileName();
                     try
                     {
+                        using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString()))
+                        {
+                            db.Open();
+                            using var cmd=db.CreateCommand();
+                            cmd.CommandText="""
+                                CREATE TABLE characters(character_id,name,corporation_name,scopes);
+                                INSERT INTO characters VALUES(1,'A','X','["esi-assets.read_assets.v1"]'),(2,'B','X','bad');
+                                CREATE TABLE assets(scope);
+                                INSERT INTO assets VALUES('char:1'),('corp:1'),('char:11');
+                                CREATE TABLE blueprints(scope);
+                                INSERT INTO blueprints VALUES('char:2'),('char:2');
+                                """;
+                            cmd.ExecuteNonQuery();
+                        }
+                        var chars=Character.Read(file);
+                        Require(chars.Count==2 && chars[0].Assets==1 && chars[0].Blueprints==0 &&
+                            chars[1].Assets==0 && chars[1].Blueprints==2,"character isolation");
+                        Require(chars[0].Describe().Contains("已记录    个人资产") &&
+                            chars[0].Describe().Contains("缺少    个人蓝图") && chars[1].Describe().Contains("未知"),"scope labels");
                         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                         svc.Save(file,1,now,1,new(){[1]=new(34,false,1,5,1)});
                         svc.Save(file,2,now,1,new(){[2]=new(34,true,5,5,1)});

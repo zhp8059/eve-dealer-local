@@ -41,7 +41,7 @@ internal record Snapshot(List<Deal> Deals, string Status);
 
 internal static class Data
 {
-    static SqliteConnection Open(string path)
+    internal static SqliteConnection Open(string path)
     {
         var db = new SqliteConnection(new SqliteConnectionStringBuilder {
             DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 3
