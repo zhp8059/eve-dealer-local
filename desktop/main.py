@@ -142,12 +142,15 @@ class IndustrialApp:
         self._module_panels = {}
         self._module_selecting = False
         self._current_module = None
+        self._calc_generation = 0
+        self._waiting_calc = None
+        self._calc_active = False
         self._progress_seq = 0
         self._progress_jobs = []
         # tkinter 不是线程安全的：工作线程只往队列里投回调，主线程定时取出执行
         self._uiq = queue.Queue()
         self._icon_pending = {}          # size -> 待后台补齐的图标 id
-        self.root.after(100, self._pump_ui)
+        self.root.after(30, self._pump_ui)
 
         root.title("EVE工具集")
         icon_path = None
@@ -699,7 +702,14 @@ class IndustrialApp:
         ttk.Button(bar2, text="清空搜索",
                    command=lambda: (self.inv_query.set(""), self.load_inventory())).pack(
             side="left")
-        self.inv_hint = ttk.Label(bar2, text="", foreground="#888")
+        pager = ttk.Frame(inv_tab)
+        pager.pack(fill="x")
+        self.inv_page = 0
+        self.prev_page = ttk.Button(pager, text="上一页", command=lambda: self.load_inventory(self.inv_page-1))
+        self.next_page = ttk.Button(pager, text="下一页", command=lambda: self.load_inventory(self.inv_page+1))
+        self.prev_page.pack(side="left")
+        self.next_page.pack(side="left")
+        self.inv_hint = ttk.Label(pager, text="")
         self.inv_hint.pack(side="left", padx=8)
         self.inv_tree = ttk.Treeview(inv_tab, show="tree headings")
         ivs2 = ttk.Scrollbar(inv_tab, orient="vertical", command=self.inv_tree.yview)
@@ -1197,6 +1207,7 @@ class IndustrialApp:
             self.title_label.configure(text="选择左侧分组或按 Ctrl+F 搜索，选中物品后按 Enter 打开")
 
     def fill_items(self, rows):
+        self._calc_generation += 1
         self.items.delete(*self.items.get_children())
         self._icon_refs = []
         for i, r in enumerate(rows):
@@ -1504,7 +1515,9 @@ class IndustrialApp:
             if n:
                 self.status.set("已补齐 %d 个图标（本地缓存）" % n)
 
-        self.root.after(2500, reapply)
+        if getattr(tree, "_icon_timer", None):
+            self.root.after_cancel(tree._icon_timer)
+        tree._icon_timer = self.root.after(2500, reapply)
 
     def _ui(self, fn):
         """从任意线程安排一段界面更新（线程安全）。
@@ -1594,7 +1607,8 @@ class IndustrialApp:
     def _pump_ui(self):
         """主线程定时取出工作线程投递的回调。"""
         try:
-            while True:
+            deadline = time.monotonic() + .008
+            while time.monotonic() < deadline:
                 fn = self._uiq.get_nowait()
                 try:
                     fn()
@@ -1603,7 +1617,7 @@ class IndustrialApp:
         except queue.Empty:
             pass
         try:
-            self.root.after(100, self._pump_ui)
+            self.root.after(30, self._pump_ui)
         except tk.TclError:
             pass                                   # 窗口已关闭
 
@@ -1649,6 +1663,7 @@ class IndustrialApp:
                 self.store.set_active(int(cid))
             except Exception as exc:
                 utils.log("设置活动角色失败：%s", exc)
+        self._calc_generation += 1
         self.load_data_views()
 
     def login_flow(self):
@@ -1989,7 +2004,7 @@ class IndustrialApp:
                 self.inv_scope.set("全部")
         return names
 
-    def load_inventory(self):
+    def load_inventory(self, page=0):
         if not self.inv_tree.winfo_exists():
             return 0
         chosen = (getattr(self, "_inv_scopes", {}) or {}).get(self.inv_scope.get())
@@ -1997,18 +2012,22 @@ class IndustrialApp:
             self.load_inv_scopes()
             chosen = (getattr(self, "_inv_scopes", {}) or {}).get(self.inv_scope.get()) or "all"
         try:
-            view = self.core.data.inventory_view(chosen, self.inv_query.get() or "", limit=500)
+            view = self.core.data.inventory_view(chosen, self.inv_query.get() or "", limit=101, offset=page*100, local=True)
         except Exception as exc:
             self.inv_hint.configure(text="读取库存失败：%s" % exc)
             return 0
         rows = view.get("rows") or []
+        self.inv_page = page
+        self.prev_page.configure(state="normal" if page else "disabled")
+        self.next_page.configure(state="normal" if len(rows)>100 else "disabled")
+        rows = rows[:100]
         shown = self._fill_tree(self.inv_tree, rows)
         meta = view.get("meta") or {}
         # ⚠ 真实键是 meta["entries"]（原实现读 meta["total"]，所以一直显示 0）
         q = (self.inv_query.get() or "").strip()
-        self.inv_hint.configure(text="%s 行 · 体积 %s m³%s"
-                                     % (meta.get("entries", len(rows)),
-                                        view.get("total_volume") or 0,
+        self.inv_hint.configure(text=f"第 {page+1} 页 · 本页 %s 行 · 体积 %s m³%s"
+                                     % (len(rows),
+                                        round(sum(r["total_volume"] for r in rows),2),
                                         ("　筛选：「%s」" % q) if q else ""))
         return shown
 
@@ -3146,7 +3165,9 @@ class IndustrialApp:
         self._select_tab("蓝图计算")      # 双击 → 切到「蓝图计算」
         self.recalculate()
 
-    def recalculate(self):
+    def recalculate(self, sync=False):
+        self._calc_generation += 1
+        generation = self._calc_generation
         type_id = self.current_type_id()
         if not type_id:
             self.calc_title.configure(text="请先在「物品」标签里选中一个物品，再点「计算」")
@@ -3175,12 +3196,47 @@ class IndustrialApp:
             self.calc_summary.configure(text="")
             self.status.set("「%s」没有制造配方" % product_name)
             return
-        try:
-            result = self._breakdown(blueprint_id, me, te, runs)
-        except Exception as exc:
-            self.calc_title.configure(text="计算失败：%s" % exc)
+        payload = self._facility_payload()
+        def calculate():
+            return self._breakdown(blueprint_id, me, te, runs, payload)
+        if sync:
+            self.render_calc(calculate(), product_name)
             return
-        self.render_calc(result, product_name)
+        self.calc_title.configure(text=f"正在计算 · {product_name}")
+        self.calc_summary.configure(text="")
+        self.mats.delete(*self.mats.get_children())
+        def enqueue():
+            if generation == self._calc_generation:
+                self._waiting_calc = (generation, calculate, product_name)
+                self._run_calc()
+        self.root.after(150, enqueue)
+
+    def _run_calc(self):
+        if self._calc_active or not self._waiting_calc:
+            return
+        generation, calculate, name = self._waiting_calc
+        self._waiting_calc = None
+        if generation != self._calc_generation:
+            return
+        self._calc_active = True
+        token = self.start_busy("计算 · " + name)
+        def finish(result, error):
+            self._calc_active = False
+            self.stop_busy(token=token)
+            if generation == self._calc_generation:
+                if error:
+                    self.calc_title.configure(text="计算失败：" + error)
+                else:
+                    self.render_calc(result, name)
+            self._run_calc()
+        def work():
+            try:
+                result = calculate()
+            except Exception as exc:
+                self._ui(lambda error=str(exc): finish(None, error))
+            else:
+                self._ui(lambda: finish(result, None))
+        threading.Thread(target=work, daemon=True).start()
 
     # ------------------------------------------------------------------
     # 生产设施（存进 config["facility"]，内核的计算上下文会读它）
@@ -3728,7 +3784,7 @@ class IndustrialApp:
         self._select_tab("蓝图计算")
         self.multi_info.configure(text="合并计算完成：%d 种材料（见上方材料表）" % len(mats))
 
-    def _breakdown(self, blueprint_id: int, me: float, te: float, runs: int) -> dict:
+    def _breakdown(self, blueprint_id: int, me: float, te: float, runs: int, payload=None) -> dict:
         """调内核算一份材料表 —— 与网页版 /api/calc/bom 完全同一条路径
         （先把价格/市场/设施/技能上下文交给内核，否则单价会全是 0）。"""
         activity = "manufacturing"
@@ -3739,7 +3795,7 @@ class IndustrialApp:
         #   system_id / structure_type_id / rig_type_ids / security（网页版就是把这些
         #   字段放进请求体）。只写 config["facility"] 是不够的 —— 曾因此设施完全不生效。
         context = self.core.build_calc_context(
-            self._facility_payload(), activity, material_ids + product_ids, product_ids,
+            payload if payload is not None else self._facility_payload(), activity, material_ids + product_ids, product_ids,
             self.config, [self.store.type_by_id(i) for i in product_ids])
         result = industry.product_breakdown(
             self.store, int(blueprint_id), activity, me, te, runs,
@@ -3811,7 +3867,7 @@ class IndustrialApp:
             return problems
         self.items.selection_set(target)
         self.items.focus(target)
-        self.recalculate()
+        self.recalculate(sync=True)
         mats = len(self.mats.get_children())
         title = self.calc_title.cget("text")
         print("  计算：%s → %d 种材料" % (title[:56], mats))

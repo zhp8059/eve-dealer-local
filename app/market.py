@@ -512,30 +512,10 @@ class MarketData:
         所以这里不需要任何 ESI 读取 —— 打开界面就能浏览。
         """
         group_id = int(group_id)
-        groups = [dict(r) for r in self.store.q(
-            "SELECT market_group_id, name, name_en, parent_id, icon_id FROM market_groups")]
-        by_id = {g["market_group_id"]: g for g in groups}
-        children = {}
-        for g in groups:
-            children.setdefault(g.get("parent_id") or 0, []).append(g)
-        for kids in children.values():
-            kids.sort(key=lambda x: x.get("name") or "")
-
-        # 每个分组「自己 + 所有后代」的物品数：先把直接挂在分组上的数量查出来，
-        # 再自底向上累加（2114 个分组，内存里算比递归 SQL 更简单也更快）。
-        direct = {r["market_group_id"]: r["n"] for r in self.store.q(
-            "SELECT market_group_id, COUNT(*) n FROM types"
-            " WHERE published=1 AND market_group_id IS NOT NULL GROUP BY market_group_id")}
-
-        def subtree_count(node_id, cache={}):
-            if node_id in cache:
-                return cache[node_id]
-            total = direct.get(node_id, 0)
-            for kid in children.get(node_id, []):
-                total += subtree_count(kid["market_group_id"], cache)
-            cache[node_id] = total
-            return total
-
+        stamp = self.store.sde_build()
+        if getattr(self, "_group_index", None) is None or self._group_index[0] != stamp:
+            self._group_index = (stamp, self._make_index())
+        by_id, children, subtree_count = self._group_index[1]
         kids = [{"market_group_id": k["market_group_id"], "name": k.get("name"),
                  "name_en": k.get("name_en"), "icon_id": k.get("icon_id"),
                  "types": subtree_count(k["market_group_id"])}
@@ -597,3 +577,31 @@ class MarketData:
             "SELECT c.category_id, c.name, COUNT(t.type_id) AS types"
             " FROM categories c LEFT JOIN types t ON t.category_id=c.category_id AND t.published=1"
             " WHERE c.published=1 GROUP BY c.category_id ORDER BY c.name")]
+
+    def _make_index(self):
+        groups = [dict(r) for r in self.store.q(
+            "SELECT market_group_id, name, name_en, parent_id, icon_id FROM market_groups")]
+        by_id = {g["market_group_id"]: g for g in groups}
+        children = {}
+        for g in groups:
+            children.setdefault(g.get("parent_id") or 0, []).append(g)
+        for kids in children.values():
+            kids.sort(key=lambda x: x.get("name") or "")
+
+        # 每个分组「自己 + 所有后代」的物品数：先把直接挂在分组上的数量查出来，
+        # 再自底向上累加（2114 个分组，内存里算比递归 SQL 更简单也更快）。
+        direct = {r["market_group_id"]: r["n"] for r in self.store.q(
+            "SELECT market_group_id, COUNT(*) n FROM types"
+            " WHERE published=1 AND market_group_id IS NOT NULL GROUP BY market_group_id")}
+
+        cache = {}
+        def subtree_count(node_id, cache=cache):
+            if node_id in cache:
+                return cache[node_id]
+            total = direct.get(node_id, 0)
+            for kid in children.get(node_id, []):
+                total += subtree_count(kid["market_group_id"], cache)
+            cache[node_id] = total
+            return total
+
+        return by_id, children, subtree_count
