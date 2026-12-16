@@ -1123,7 +1123,7 @@ class IndustrialApp(Navigation):
             self.items.insert("", "end", iid="t%d" % r["type_id"], text=" " + (r.get("name") or ""),
                               image=icon or "", values=(r.get("blueprint_name") or "—",
                                                         "蓝图物品" if is_bp else "物品"))
-        self.status.set("已列出 %d 个物品（图标走本地缓存，缺失的已在后台补齐）" % len(rows))
+        self.status.set("已列出 %d 个物品（优先读取离线图标）" % len(rows))
         self._prefetch_pending_icons(self.items, 32)
 
     # ------------------------------------------------------------------
@@ -1394,7 +1394,10 @@ class IndustrialApp(Navigation):
         if icon:
             self._icon_refs.append(icon)
         else:
-            self._icon_pending.setdefault(size, set()).add(int(type_id))
+            if size == 32:
+                self._icon_pending.setdefault(size, set()).add(int(type_id))
+            icon = self.icons.placeholder(self.root, type_id)
+            self._icon_refs.append(icon)
         return icon
 
     def _prefetch_pending_icons(self, tree, size=32):
@@ -2004,7 +2007,7 @@ class IndustrialApp(Navigation):
         except Exception as exc:
             self.price_info.configure(text="读取物价失败：%s" % exc)
         self.icon_info.configure(text="已缓存 %d 个图标　目录：%s"
-                                     % (self.icons.cached_count(), self.icons.dir))
+                                     % (self.icons.cached_count() + len(self.icons.index), self.icons.dir))
         # ---- 登录与令牌（诊断"重开要重新登录"）----
         try:
             from app import secure
@@ -3746,7 +3749,7 @@ class IndustrialApp(Navigation):
 
         self.render_fee_detail(result)
         self.mats.delete(*self.mats.get_children())
-        self._icon_refs = list(self._icon_refs)
+        self._icon_refs = self._icon_refs[-1200:]
         for m in result.get("materials") or []:
             icon = self._icon(m.get("type_id"), 24)
             self.mats.insert("", "end", iid="m%d" % m.get("type_id"),

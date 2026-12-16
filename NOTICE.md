@@ -70,3 +70,5 @@ PSF 许可证允许自由再分发，前提是保留其许可证文本（本便�
 ## 本项目自身
 
 本项目的源代码以 MIT 许可证发布，见 [LICENSE](LICENSE)。
+
+离线图标来自 EVE Online 历史图标资源（EVE-Tools/element43-icons、kdssoftware/EVE_Online_Icons）、EVEIPH Images 本地图标缓存及 EVE 图像服务。图像权利归相应权利人，未以本项目代码许可证重新授权。旧图可能与当前客户端不同。打包工具 tools/build_icons.py 依赖 Pillow，可用 SDE、标准 Type 图标压缩包或缓存目录重建。辅助素材路径为 ../more.zip。
