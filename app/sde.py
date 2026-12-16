@@ -516,6 +516,12 @@ class SDE:
                     self._flush(conn, "solar_systems", rows); rows = []
             self._flush(conn, "solar_systems", rows)
 
+            if "mapStargates.jsonl" in names:
+                conn.execute("DELETE FROM gates")
+                conn.executemany("INSERT OR IGNORE INTO gates VALUES(?,?)",
+                    ((r["solarSystemID"],r["destination"]["solarSystemID"])
+                     for r in self._iter(zf,"mapStargates.jsonl",processed)
+                     if r.get("destination",{}).get("solarSystemID")))
             stage("导入 星域", "regions")
             rows = []
             for record in self._iter(zf, "mapRegions.jsonl", processed):
@@ -664,7 +670,7 @@ class SDE:
             self._set(build=latest)
             if (not force and latest.get("build_number")
                     and local.get("build_number") == latest.get("build_number")
-                    and self.store.sde_ready()):
+                    and self.store.sde_ready() and self.store.q1("SELECT 1 FROM gates LIMIT 1")):
                 self._set(stage="done", percent=100, message="SDE 已是最新（%s）" % latest.get("build_number"),
                           finished=utils.now())
                 return {"ok": True, "up_to_date": True, "build": local,

@@ -99,14 +99,20 @@ class Routes(DealerWindow):
         ttk.Button(row,text="生成装货清单",command=self.loadout).pack(side="left")
         ttk.Button(row,text="目标买单提醒",command=self.alert).pack(side="left",padx=8)
         ttk.Button(row,text="更新所选历史",command=self.fetch).pack(side="left")
+        from .insights import route_details,logistics
+        ttk.Button(row,text="深度与回测",command=lambda:route_details(self)).pack(side="left")
+        ttk.Button(row,text="星门路线",command=lambda:logistics(self)).pack(side="left")
         row=bar()
+        self.chart_mode=tk.StringVar(value="均价")
+        for kind in ("均价","成交量"):
+            ttk.Radiobutton(row,text=kind,value=kind,variable=self.chart_mode,command=self.details).pack(side="left")
         for n in ("7","30","90"):
             ttk.Radiobutton(row,text=n+" 天",value=n,variable=self.days,command=self.details).pack(side="left")
         self.note=ttk.Label(row)
         self.note.pack(side="left",padx=6)
         self.canvas=tk.Canvas(self,height=120,bg="#122334",highlightthickness=0)
         self.canvas.pack(fill="x",pady=4)
-        self.canvas.bind("<Configure>",lambda e:plot(self.canvas,self.points))
+        self.canvas.bind("<Configure>",lambda e:self.draw_chart())
         self.scan()
 
     def swap(self):
@@ -233,11 +239,17 @@ class Routes(DealerWindow):
         self.store.kv_set("route_watch",self.watch)
         self.scan()
 
+    def draw_chart(self):
+        plot(self.canvas,self.points,"件" if self.chart_mode.get()=="成交量" else "ISK")
+
     def details(self,event=None):
         if not self.table.selection():return
         r=self.rows[self.table.selection()[0]]
-        self.points=[(v["date"],v["average"]) for v in history(self.store,r["type_id"],self.dest,self.days.get())]
-        plot(self.canvas,self.points)
+        data=history(self.store,r["type_id"],self.dest,self.days.get())
+        self.averages=[v["average"] for v in data]
+        metric="volume" if self.chart_mode.get()=="成交量" else "average"
+        self.points=[(v["date"],v[metric] or 0) for v in data]
+        self.draw_chart()
         stamp=time.strftime("%m-%d %H:%M",time.localtime(r["stamp"])) if r["stamp"] else "未知"
-        self.note.configure(text=f'{r["name"]} · 较早报价 {stamp} · {len(r["fills"])} 档 · 含运费投入 {r["cost"]:,.0f} · 目的星域均价')
+        self.note.configure(text=f'{r["name"]} · 较早报价 {stamp} · {len(r["fills"])} 档 · 含运费投入 {r["cost"]:,.0f} · 目的星域{self.chart_mode.get()}')
 
