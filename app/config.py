@@ -53,7 +53,7 @@ SDE_ZIP_URL = "https://developers.eveonline.com/static-data/eve-online-static-da
 REGIONS = {
     "the_forge": {"id": 10000002, "name": "The Forge（吉他 Jita）", "station_id": 60003760},
     "domain": {"id": 10000043, "name": "Domain（艾玛 Amarr）", "station_id": 60008494},
-    "sinq_laison": {"id": 10000032, "name": "Sinq Laison（多德ixie Dodixie）", "station_id": 60011866},
+    "sinq_laison": {"id": 10000032, "name": "Sinq Laison（多迪谢 Dodixie）", "station_id": 60011866},
     "heimatar": {"id": 10000030, "name": "Heimatar（伦斯 Rens）", "station_id": 60004588},
     "metropolis": {"id": 10000042, "name": "Metropolis（赫克 Hek）", "station_id": 60005686},
     "vale_of_the_silent": {"id": 10000003, "name": "Vale of the Silent（欧服工业带）"},
