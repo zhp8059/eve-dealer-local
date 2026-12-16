@@ -119,7 +119,7 @@ class MarketData:
                                             max_pages=max_pages)
             except Exception as exc:
                 utils.log("读取 %s 的 %s 挂单失败：%s", type_id, side, exc)
-                orders = []
+                raise
             for order in orders or []:
                 price = utils.num(order.get("price"))
                 remaining = utils.as_int(order.get("volume_remain"))
