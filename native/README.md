@@ -1,8 +1,10 @@
-# EVE 工具集 · C# Preview 0.2.0
+# EVE 工具集 · C# Preview 0.3.0
 
 Windows x64 单文件预览，建议使用 Windows 10/11。双击 EVE-Dealer.exe 即可离线浏览内置物品。应用包含 .NET 10 桌面运行环境和图标包，使用 Windows 系统 SQLite。首次启动可能需要解压运行时。没有 Python 依赖。
 
 ## 试用
+
+工作台显示目录数量、当前路线和最近一次计算的盈利项目数。点击切换主题或紧凑行高可调整本次会话的显示。
 
 1. 按 Ctrl+F，输入中文、英文、所属分组或完整类型 ID。单击列头排序，按住 Shift 追加排序。Ctrl+C 复制选中行。
 2. 点击「打开旧版数据库」，选择原版 data 目录里的 industry.db。也可以把新 EXE 放在独立目录，并在该目录下提供 data/industry.db。请保留旧版和原始备份，避免直接覆盖同名 EXE。

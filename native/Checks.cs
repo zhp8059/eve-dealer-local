@@ -47,6 +47,9 @@ internal static class Checks
                 w.Show();
                 await w.LoadData(null);
                 Require(w.Table.Items.Count>50000 && Icons.Get(1002)!=null,"catalog/icons");
+                Require(w.Overview.IsVisible && w.Total.Text!="","overview");
+                w.Density.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Require(w.Table.RowHeight==30,"density");
                 w.Table.Items.SortDescriptions.Add(new("Id",System.ComponentModel.ListSortDirection.Descending));
                 w.Query.Text="Tritanium";
                 await Task.Delay(180);

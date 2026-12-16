@@ -53,7 +53,8 @@ public partial class Shell : Window
             { Query.Focus(); Query.SelectAll(); e.Handled = true; }
         };
         Closed += (_,_) => {scan?.Cancel(); syncing?.Cancel();};
-        Switch(Library,new());
+        ApplyTheme(false);
+        Switch(Home,new());
     }
 
     CancellationTokenSource? syncing;
@@ -134,10 +135,28 @@ public partial class Shell : Window
         }
     }
 
+    bool light;
+    void ApplyTheme(bool useLight)
+    {
+        light=useLight;
+        string[] dark=["0B1220","E5EDF7","101B2D","F2F7FF","152238","9CAFC5","56D6BE","F0B44C","142338"];
+        string[] day=["EDF3FA","172E49","FFFFFF","112842","FFFFFF","445D79","006C5A","874800","F0F5FA"];
+        for(int i=0;i<dark.Length;i++)
+            Resources["B"+dark[i]]=new System.Windows.Media.BrushConverter().ConvertFromString("#"+(light?day[i]:dark[i]));
+    }
+    void Theme(object sender,RoutedEventArgs e)=>ApplyTheme(!light);
+    void ResizeRows(object sender,RoutedEventArgs e)
+    {
+        Table.RowHeight=Table.RowHeight==38?30:38;
+        Density.Content=Table.RowHeight==38?"紧凑行高":"标准行高";
+    }
+
     void Switch(object sender, RoutedEventArgs e)
     {
         market = sender == Market;
-        Library.IsEnabled = market;
+        Home.IsEnabled = sender != Home;
+        Overview.Visibility = sender == Home ? Visibility.Visible : Visibility.Collapsed;
+        Library.IsEnabled = sender != Library;
         Market.IsEnabled = !market;
         Options.Visibility = market ? Visibility.Visible : Visibility.Collapsed;
         Table.Items.SortDescriptions.Clear();
@@ -187,6 +206,10 @@ public partial class Shell : Window
         foreach (var col in Table.Columns)
             col.SortDirection = sorts.Any(s=>s.PropertyName == col.SortMemberPath)
                 ? sorts.First(s=>s.PropertyName == col.SortMemberPath).Direction : null;
+        Total.Text=items.Length.ToString("N0");
+        Route.Text=$"{Origin.SelectedItem} → {Destination.SelectedItem}";
+        Result.Text=deals.Count>0 ? $"{deals.Count:N0} 项"+(tradeStatus.Contains("过期")?" · 已过期":"") : "暂无结果";
+        Result.ToolTip=tradeStatus;
         CountLabel.Text = $"{Table.Items.Count:N0} 条";
         Status.Text = market ? tradeStatus : "点击表头排序   ·   Shift 追加排序   ·   Ctrl+C 复制";
     }
