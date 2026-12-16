@@ -33,7 +33,7 @@ class Maintenance(DealerWindow):
     def export_prefs(self):
         path=filedialog.asksaveasfilename(parent=self,defaultextension=".json",initialfile="EVE-偏好.json")
         if not path:return
-        data={k:self.store.kv_get(k) for k in ("route_watch","dark_ui","favorite_ids","dash_hidden","dash_days")}
+        data={k:self.store.kv_get(k) for k in ("route_watch","dark_ui","favorite_ids","dash_hidden","dash_days","dash_chart")}
         Path(path).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
         self.set_status("已导出主题、目标价和工作台偏好，不含角色及授权")
 
@@ -47,6 +47,7 @@ class Maintenance(DealerWindow):
               "route_watch":lambda x:isinstance(x,dict) and all(re.fullmatch(r"[0-9]+/[0-9]+",k) and type(v) in (int,float) and math.isfinite(v) and v>0 for k,v in x.items()),
               "dark_ui":lambda x:type(x)==bool,
               "favorite_ids":lambda x:isinstance(x,list) and all(type(i)==int and i>0 for i in x),
+              "dash_chart":lambda x:type(x)==bool,
               "dash_hidden":lambda x:type(x)==bool,
               "dash_days":lambda x:x in (7,30,90)}
             values={k:v for k,v in data.items() if v is not None}

@@ -97,3 +97,5 @@ MODULES.append({"key":"routes","label":"跨星域机会","module":"desktop.deale
 MODULES.append({"key":"overview","label":"角色与军团总览","module":"desktop.dealer_ui.overview","class":"Overview"})
 
 MODULES.append({"key":"maintenance","label":"备份与维护","module":"desktop.dealer_ui.maintenance","class":"Maintenance"})
+
+MODULES.append({"key":"home","label":"首页概览","module":"desktop.dealer_ui.dashboard","class":"Dashboard"})

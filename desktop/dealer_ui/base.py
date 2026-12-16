@@ -36,7 +36,7 @@ class DealerWindow(ttk.Frame):
         self._worker = False
         self._closed = False
         self.status_var = tk.StringVar(value="")
-        self.after(80, self._pump_ui)
+        self._pump_id=self.after(80, self._pump_ui)
 
     # ------------------------------------------------------------------
     # 异步
@@ -97,7 +97,7 @@ class DealerWindow(ttk.Frame):
         except tk.TclError:
             return
         try:
-            self.after(80, self._pump_ui)
+            self._pump_id=self.after(80, self._pump_ui)
         except tk.TclError:
             pass
 
@@ -201,7 +201,7 @@ class DealerWindow(ttk.Frame):
     def add_status_bar(self, parent) -> None:
         bar = ttk.Frame(parent, padding=(6, 4))
         bar.pack(side="bottom", fill="x")
-        ttk.Label(bar, textvariable=self.status_var, foreground="#555").pack(side="left")
+        ttk.Label(bar, textvariable=self.status_var, foreground="#8295a9").pack(side="left")
 
     # ------------------------------------------------------------------
     def copy_text(self, text: str) -> None:
@@ -212,6 +212,14 @@ class DealerWindow(ttk.Frame):
             self.set_status("已复制：%s" % text)
         except tk.TclError:
             pass
+
+    def destroy(self):
+        self._closed=True
+        try:
+            self.after_cancel(self._pump_id)
+        except tk.TclError:
+            pass
+        super().destroy()
 
     def close(self) -> None:
         self._closed = True
