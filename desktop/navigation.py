@@ -74,13 +74,14 @@ class Navigation:
                     visible=cols
                 if len(visible)>1:
                     menu.add_command(label="隐藏此列",command=lambda:t.configure(displaycolumns=[v for v in visible if v!=key]))
+                def copy_cell():
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(t.set(item,key))
+                if item:
+                    menu.add_command(label="复制单元格",command=copy_cell)
                 def sort(reverse):
-                    def value(i):
-                        x=t.set(i,key)
-                        try: return (0,float(x.replace(",","")))
-                        except ValueError: return (1,x)
-                    for n,i in enumerate(sorted(t.get_children(),key=value,reverse=reverse)):
-                        t.move(i,"",n)
+                    if hasattr(t,"sortable"):
+                        t.sortable.sort(key,descending=reverse)
                 menu.add_command(label="升序",command=lambda:sort(False))
                 menu.add_command(label="降序",command=lambda:sort(True))
         menu.tk_popup(event.x_root,event.y_root)
