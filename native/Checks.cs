@@ -232,6 +232,8 @@ internal static class Checks
                                 CREATE TABLE assets(scope,item_id,type_id,quantity,location_id,location_flag,fetched_at);
                                 CREATE TABLE blueprints(scope,item_id,type_id,quantity,material_efficiency,time_efficiency,runs,location_id,location_flag,fetched_at);
                                 CREATE TABLE types(type_id,name,name_en);
+                                CREATE TABLE my_blueprints(blueprint_type_id,material_efficiency,time_efficiency,runs,source,note);
+                                INSERT INTO my_blueprints VALUES(2,8,16,2,'manual','测试'),(10,0,0,-1,'esi',NULL);
                                 CREATE TABLE prices(type_id,average_price);
                                 INSERT INTO prices VALUES(1,10);
                                 CREATE TABLE activity_materials(blueprint_type_id,activity,material_type_id,quantity);
@@ -398,6 +400,27 @@ internal static class Checks
                         pilotChoices.Clear();
                         Require(Schedule.Build(file,[new(available with {Id=82,Type=12},1,1)],options:pilotChoices).Count==0 &&
                             pilotChoices.Single().Reason.Contains("3 → 5") && pilotChoices.Single().Reason.Contains("未记录 → 2"),"insufficient and unknown levels");
+                        var entries=LibraryEntry.Read(file);
+                        var manual=entries.Single(x=>x.Id==2);
+                        Require(manual.Source=="手工" && manual.Me==8 && manual.Te==16 && manual.Note=="测试","legacy library");
+                        manual.Check(2);
+                        entries.Single(x=>x.Id==10).Check(999);
+                        bool exceeded=false;
+                        try{manual.Check(3);}catch(ArgumentException){exceeded=true;}
+                        Require(exceeded,"manual runs guard");
+                        var simulation=w.MaterialWindow(w,file,null);
+                        simulation.Opacity=0;
+                        simulation.ShowInTaskbar=false;
+                        simulation.Show();
+                        var controlsLibrary=(System.Windows.Controls.WrapPanel)((System.Windows.Controls.DockPanel)simulation.Content).Children[0];
+                        var picker=(System.Windows.Controls.ComboBox)controlsLibrary.Children[^1];
+                        for(int wait=0;picker.Items.Count<3 && wait<200;wait++)await Task.Delay(20);
+                        picker.SelectedItem=manual;
+                        var typeField=(System.Windows.Controls.TextBox)controlsLibrary.Children[1];
+                        Require(typeField.IsReadOnly && typeField.Text=="2" && ((System.Windows.Controls.TextBox)controlsLibrary.Children[5]).Text=="8","load manual blueprint");
+                        picker.SelectedIndex=0;
+                        Require(!typeField.IsReadOnly,"return to free simulation");
+                        simulation.Close();
                         var testWindow=w.ScheduleWindow(w,file,[corp,available with {Id=82,Type=12,Me=0}]);
                         testWindow.ShowInTaskbar=false;
                         testWindow.Opacity=0;

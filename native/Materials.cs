@@ -75,6 +75,36 @@ internal record Transfer(string Owner,string Name,int Type,string From,long Dest
     }
 }
 
+internal record LibraryEntry(int Id,string Name,int Me,int Te,int Runs,string Source,string Note)
+{
+    public override string ToString()=>$"{Name} #{Id} · {Source} · ME {Me} / TE {Te} · 流程 {(Runs==-1?"不限":Runs.ToString())} · {Note}";
+
+    internal void Check(int count)
+    {
+        if(Me is <0 or >10 || Te is <0 or >20 || Runs< -1)throw new ArgumentException("档案参数异常，请检查旧库。");
+        if(Runs>=0 && count>Runs)throw new ArgumentException($"档案剩余 {Runs} 流程，无法安排 {count} 流程。");
+    }
+
+    internal static List<LibraryEntry> Read(string file)
+    {
+        using var db=Data.Open(file);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT 1 FROM sqlite_master WHERE type='table' AND name='my_blueprints'";
+        if(cmd.ExecuteScalar()==null)return [];
+        cmd.CommandText="""
+            SELECT b.blueprint_type_id,coalesce(t.name,t.name_en,'未知蓝图'),b.material_efficiency,
+                   b.time_efficiency,b.runs,coalesce(b.source,'manual'),coalesce(b.note,'')
+            FROM my_blueprints b LEFT JOIN types t ON t.type_id=b.blueprint_type_id
+            ORDER BY 2,1
+            """;
+        using var r=cmd.ExecuteReader();
+        List<LibraryEntry> rows=[];
+        while(r.Read())rows.Add(new(r.GetInt32(0),r.GetString(1),r.GetInt32(2),r.GetInt32(3),r.GetInt32(4),
+            r.GetString(5)=="manual"?"手工":"导入档案",r.GetString(6)));
+        return rows;
+    }
+}
+
 internal record Material(int Id,string Name,long Base,long Needed,decimal? Reference,long Stock=0)
 {
     public long Planned {get;init;}
@@ -383,6 +413,41 @@ public partial class Shell
         inputs.Children.Add(copy);
         var compare=new Button{Content="多层自产对比",Padding=new Thickness(8)};
         inputs.Children.Add(compare);
+        var library=new ComboBox{Width=250,Margin=new Thickness(4),VerticalAlignment=VerticalAlignment.Center,
+            IsTextSearchEnabled=true};
+        if(instance==null && file!=Sync.StaticFile)
+        {
+            TextSearch.SetTextPath(library,"Name");
+            library.Items.Add("自由模拟 · 加载蓝图档案中");
+            library.SelectedIndex=0;
+            inputs.Children.Add(library);
+            win.Loaded+=async (_,_)=>{
+                try
+                {
+                    var entries=await Task.Run(()=>LibraryEntry.Read(file));
+                    if(!win.IsVisible)return;
+                    library.Items.Clear();
+                    library.Items.Add($"自由模拟 · 旧库蓝图档案 {entries.Count} 条");
+                    foreach(var entry in entries)library.Items.Add(entry);
+                    library.SelectedIndex=0;
+                    library.SelectionChanged+=SelectEntry;
+                }
+                catch(Exception ex){library.Visibility=Visibility.Collapsed;result.Text="旧库档案读取失败 · "+ex.Message;}
+            };
+            void SelectEntry(object sender,SelectionChangedEventArgs args)
+            {
+                Clear();
+                var entry=library.SelectedItem as LibraryEntry;
+                id.IsReadOnly=me.IsReadOnly=entry!=null;
+                library.ToolTip=entry?.ToString()??"选择旧版手工或导入档案，仅供模拟";
+                if(entry==null)return;
+                id.Text=entry.Id.ToString();
+                me.Text=entry.Me.ToString();
+                runs.Text="1";
+                mode.SelectedIndex=0;
+                result.Text=entry+" · 仅供模拟，不代表持有实物。";
+            }
+        }
         Clear();
         compare.Click+=async (_,_)=>await Run(true);
         calculate.Click+=async (_,_)=>await Run(false);
@@ -393,6 +458,11 @@ public partial class Shell
             if(!int.TryParse(id.Text,out int type)||type<=0||!int.TryParse(runs.Text,out int count)||count<1||
                !int.TryParse(me.Text,out int efficiency)||!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier))
             {result.Text="请检查蓝图类型 ID、流程、ME 和倍率。";return;}
+            if(library.SelectedItem is LibraryEntry entry)
+            {
+                try{entry.Check(count);}
+                catch(ArgumentException ex){result.Text=ex.Message;return;}
+            }
             bool reaction=mode.SelectedIndex==1;
             if(!Money(install,out var installation)||!Money(freight,out var transport))
             {result.Text="安装费和运费必须是非负数。";return;}
