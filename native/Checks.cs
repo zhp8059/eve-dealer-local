@@ -271,6 +271,20 @@ internal static class Checks
                         try{new Sync(_=>{},new CancellationToken(true)).Save(file,2,now,1,new(){[2]=new(34,true,9,5,1)});}
                         catch(OperationCanceledException){}
                         Require(Data.Scan(file,[item],1,2,p,false,default).Deals.Single().Net==20,"snapshot rollback");
+                        if(args.Length>4)
+                        {
+                            using var history=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(args[4]));
+                            svc.SaveHistory(file,10000043,34,history.RootElement,null);
+                            var cached=Sync.CachedHistory(file,10000043,34)!;
+                            Require(cached.Days.Count==history.RootElement.GetArrayLength() && Sync.CachedHistory(file,10000002,34)==null,"history isolation");
+                            Console.WriteLine($"history={cached.Days.Count}");
+                            using var emptyHistory=System.Text.Json.JsonDocument.Parse("[]");
+                            try{svc.SaveHistory(file,10000043,34,emptyHistory.RootElement,null);}catch(System.IO.InvalidDataException){}
+                            Require(Sync.CachedHistory(file,10000043,34)!.Days.Count==cached.Days.Count,"history rollback");
+                        }
+                        var today=DateOnly.FromDateTime(DateTime.UtcNow);
+                        var stats=new HistorySeries([new(today,5,10),new(today.AddDays(-6),15,2),new(today.AddDays(-7),8,60)],default,default);
+                        Require(stats.Summary(7,today)==(20L,4m),"weighted history");
                         foreach(int strategy in new[]{1,2,3})
                         {
                             var shipment=Data.Scan(file,[item],1,2,p,false,default,strategy);

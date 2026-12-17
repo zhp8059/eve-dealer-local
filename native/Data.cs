@@ -129,27 +129,36 @@ internal static class Data
         }
         var asks = Book(a,false);
         var bids = Book(b,true);
+        Dictionary<int,decimal> daily = [];
         Dictionary<int,decimal> averages = [];
         cmd.Parameters.Clear();
         cmd.Parameters.AddWithValue("$dest", b);
         cmd.CommandText = """
-            SELECT type_id,SUM(volume*average)/NULLIF(SUM(volume),0) FROM market_history
+            SELECT type_id,SUM(volume*average)/NULLIF(SUM(volume),0),SUM(volume) FROM market_history
             WHERE region_id=$dest AND date BETWEEN date('now','-29 days') AND date('now') GROUP BY type_id
             """;
         using (var r = cmd.ExecuteReader())
-            while (r.Read()) if (!r.IsDBNull(1)) averages[r.GetInt32(0)] = (decimal)r.GetDouble(1);
+            while (r.Read()) if (!r.IsDBNull(1))
+            {
+                averages[r.GetInt32(0)] = (decimal)r.GetDouble(1);
+                daily[r.GetInt32(0)] = r.GetInt64(2)/30m;
+            }
+        Deal? MatchAgain(Item item,Limits left)
+        {
+            var result=Trade.Match(item,asks[item.Id],bids[item.Id],left,averages.GetValueOrDefault(item.Id));
+            return result!=null && daily.TryGetValue(item.Id,out var volume)?result with {Daily=volume}:result;
+        }
         List<Deal> deals = [];
         foreach (var item in items)
         {
             token.ThrowIfCancellationRequested();
-            if (asks.TryGetValue(item.Id,out var sell) && bids.TryGetValue(item.Id,out var buy) &&
-                Trade.Match(item,sell,buy,limits,averages.GetValueOrDefault(item.Id)) is Deal deal)
+            if (asks.ContainsKey(item.Id) && bids.ContainsKey(item.Id) && MatchAgain(item,limits) is Deal deal)
                 deals.Add(deal);
         }
         if(strategy!=0)
         {
             var load=Trade.Load(deals,limits,strategy,MatchAgain,token);
-            Deal? MatchAgain(Item item,Limits left)=>Trade.Match(item,asks[item.Id],bids[item.Id],left,averages.GetValueOrDefault(item.Id));
+
             if(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-stamps.Values.Min()>900)
                 return new([],status+" · 计算期间报价已过期，请同步");
             return new(load,$"{status} · 整单投入 {load.Sum(d=>d.Cost):N2} ISK · 货舱 {load.Sum(d=>d.Space):N2} m³ · 预计净利润 {load.Sum(d=>d.Net):N2} ISK");

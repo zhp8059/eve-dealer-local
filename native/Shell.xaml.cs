@@ -31,7 +31,7 @@ public partial class Shell : Window
     }
     void DescribeSources()
     {
-        string marketSource=path==null?"未加载":path==Sync.Market?"公开缓存（无成交历史）":"旧库";
+        string marketSource=path==null?"未加载":path==Sync.Market?"公开缓存（历史按需获取）":"旧库";
         SourceLabel.Text=$"行情 · {marketSource}     只读业务库 · {legacyFile??"未选择"}";
     }
     internal void UsePublicCache()
@@ -222,7 +222,7 @@ public partial class Shell : Window
         if (market)
         {
             Col("净利润 ISK","Net",145,"N2"); Col("回报率","Roi",105,"P2");
-            Col("成交量","Qty",115,"N0"); Col("买入均价","Ask",140,"N2");
+            Col("可成交量","Qty",115,"N0"); Col("星域日均量","Daily",135,"N1"); Col("买入均价","Ask",140,"N2");
             Col("卖出均价","Bid",140,"N2"); Col("总成本","Cost",145,"N2");
             Col("货舱 m³","Space",115,"N2"); Col("利润 / m³","Density",140,"N2");
             Col("提示","Note",150);

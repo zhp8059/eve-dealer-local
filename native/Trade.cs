@@ -23,6 +23,7 @@ internal record Limits(decimal Cash, decimal Cargo, decimal Tax, decimal Slip, d
 internal record Deal(Item Item, long Qty, decimal Ask, decimal Bid, decimal Cost, decimal Net, string Note)
 {
     public System.Windows.Media.ImageSource? Icon => Item.Icon;
+    public decimal? Daily {get; init;}
     public decimal Roi => Net / Cost;
     public decimal Space => Qty * Item.Size;
     public decimal Density => Net / Space;
