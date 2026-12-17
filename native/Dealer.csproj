@@ -7,13 +7,15 @@
     <Nullable>enable</Nullable>
     <AssemblyName>EVE-Dealer</AssemblyName>
     <RootNamespace>Dealer</RootNamespace>
-    <Version>0.9.52-preview</Version>
+    <Version>0.9.53-preview</Version>
     <ApplicationIcon>../app.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- shortcut: disable tiering after intermittent SDE import failures, retest on a second PC and newer runtime. -->
+    <TieredCompilation>false</TieredCompilation>
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>

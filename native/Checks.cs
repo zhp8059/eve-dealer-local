@@ -807,6 +807,19 @@ internal static class Checks
                         var estimate=Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Single();
                         Require(estimate.Qty==3 && estimate.Net==10.5m && estimate.SellDays==6,"listing volume and fee");
                         Require(Data.Scan(file,[item],1,3,p,false,default).Deals.Count==0,"no instant bid");
+                        using(var writer=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString()))
+                        {
+                            writer.Open();
+                            using var change=writer.CreateCommand();
+                            change.CommandText=$"UPDATE history_sync SET fetched={now-3600},expires={now-1} WHERE region=3";
+                            change.ExecuteNonQuery();
+                            var expired=Data.Scan(file,[item],1,3,p,false,default,0,forecast);
+                            Require(expired.Deals.Count==0 && expired.Status.Contains("已排除") &&
+                                Data.Scan(file,[item],1,3,p,true,default,0,forecast).Deals.Count==1,"expired listing history replay only");
+                            change.CommandText=$"UPDATE history_sync SET fetched={now+3600},expires={now+7200} WHERE region=3";
+                            change.ExecuteNonQuery();
+                            Require(Data.Scan(file,[item],1,3,p,true,default,0,forecast).Deals.Count==0,"future history excluded even in replay");
+                        }
                         var today=DateOnly.FromDateTime(DateTime.UtcNow);
                         var stats=new HistorySeries([new(today,5,10),new(today.AddDays(-6),15,2),new(today.AddDays(-7),8,60)],default,default);
                         Require(stats.Summary(7,today)==(20L,4m),"weighted history");

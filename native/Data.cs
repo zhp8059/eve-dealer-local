@@ -138,6 +138,23 @@ internal static class Data
         Dictionary<int,decimal> averages = [];
         cmd.Parameters.Clear();
         cmd.Parameters.AddWithValue("$dest", b);
+        HashSet<int>? validHistory=null;
+        int skippedHistory=0;
+        if(listing!=null)
+        {
+            cmd.CommandText="SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_sync'";
+            if(cmd.ExecuteScalar()!=null)
+            {
+                validHistory=[];
+                cmd.CommandText="SELECT type_id FROM history_sync WHERE region=$dest AND fetched>0 AND fetched<=$now AND expires>fetched AND (expires>$now OR $replay)";
+                cmd.Parameters.AddWithValue("$now",DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                cmd.Parameters.AddWithValue("$replay",old);
+                using var history=cmd.ExecuteReader();
+                while(history.Read())validHistory.Add(history.GetInt32(0));
+            }
+            else status+=" · 旧库成交历史时效未核验";
+            if(old)status+=" · 回放允许过期成交历史";
+        }
         cmd.CommandText = """
             SELECT type_id,SUM(volume*average)/NULLIF(SUM(volume),0),SUM(volume) FROM market_history
             WHERE region_id=$dest AND date BETWEEN date('now','-29 days') AND date('now') GROUP BY type_id
@@ -145,7 +162,13 @@ internal static class Data
         using (var r = cmd.ExecuteReader())
             while (r.Read()) if (!r.IsDBNull(1))
             {
-                averages[r.GetInt32(0)] = (decimal)r.GetDouble(1);
+                int type=r.GetInt32(0);
+                if(validHistory!=null && !validHistory.Contains(type))
+                {
+                    if(asks.ContainsKey(type) && bids.ContainsKey(type))skippedHistory++;
+                    continue;
+                }
+                averages[type] = (decimal)r.GetDouble(1);
                 monthly[r.GetInt32(0)] = r.GetInt64(2);
             }
         Deal? MatchAgain(Item item,Limits left)
@@ -175,7 +198,8 @@ internal static class Data
         {
             int covered=monthly.Count(x=>x.Value>=30 && asks.ContainsKey(x.Key) && bids.ContainsKey(x.Key));
             status+=$" · 挂单估算 · 双站有报价且日均量达标 {covered:N0} 种";
-            if(covered==0)status+=" · 请在物品库选品并点击目的地成交";
+            if(skippedHistory>0)status+=$" · 已排除成交历史过期或时间异常 {skippedHistory:N0} 种";
+            if(covered==0 || skippedHistory>0)status+=" · 请选品并点击星域成交更新";
         }
         return new(deals.OrderByDescending(d=>d.Net).ToList(),status);
     }
