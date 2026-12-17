@@ -41,7 +41,7 @@ public partial class Shell : Window
         DescribeSources();
         InvalidateDeals();
     }
-    bool market;
+    bool market,listingMode;
     CancellationTokenSource? scan;
     int revision;
 
@@ -77,7 +77,7 @@ public partial class Shell : Window
         Destination.SelectedIndex = 1;
         Origin.SelectionChanged += (_,_) => InvalidateDeals();
         Destination.SelectionChanged += (_,_) => InvalidateDeals();
-        foreach (var field in new[]{Cash,Cargo,Tax,Slip,Freight})
+        foreach (var field in new[]{Cash,Cargo,Tax,Slip,Freight,Broker,Days,Share})
             field.TextChanged += (_,_) => InvalidateDeals();
         Strategy.SelectionChanged += (_,_) => InvalidateDeals();
         History.Click += (_,_) => InvalidateDeals();
@@ -202,11 +202,21 @@ public partial class Shell : Window
 
     void Switch(object sender, RoutedEventArgs e)
     {
-        market = sender == Market;
+        bool changeMode=sender==ListingPage&&!listingMode || sender==Market&&listingMode;
+        if(changeMode)
+        {
+            listingMode=sender==ListingPage;
+            InvalidateDeals();
+        }
+        market = sender == Market || sender==ListingPage;
+        Strategy.Visibility=InstantHint.Visibility=listingMode?Visibility.Collapsed:Visibility.Visible;
+        ListingOptions.Visibility=listingMode?Visibility.Visible:Visibility.Collapsed;
+        Calculate.Content=listingMode?"估算挂单":"计算机会";
         Home.IsEnabled = sender != Home;
         Overview.Visibility = sender == Home ? Visibility.Visible : Visibility.Collapsed;
         Library.IsEnabled = sender != Library;
-        Market.IsEnabled = !market;
+        Market.IsEnabled = sender!=Market;
+        ListingPage.IsEnabled=sender!=ListingPage;
         Options.Visibility = market ? Visibility.Visible : Visibility.Collapsed;
         Table.Items.SortDescriptions.Clear();
         Table.ItemsSource = null;
@@ -222,8 +232,9 @@ public partial class Shell : Window
         if (market)
         {
             Col("净利润 ISK","Net",145,"N2"); Col("回报率","Roi",105,"P2");
-            Col("可成交量","Qty",115,"N0"); Col("星域日均量","Daily",135,"N1"); Col("买入均价","Ask",140,"N2");
-            Col("卖出均价","Bid",140,"N2"); Col("总成本","Cost",145,"N2");
+            Col(listingMode?"估算数量":"可成交量","Qty",115,"N0"); Col("星域日均量","Daily",135,"N1"); Col("买入均价","Ask",140,"N2");
+            if(listingMode)Col("估算天数","SellDays",110,"N2");
+            Col(listingMode?"目标挂价":"卖出均价","Bid",140,"N2"); Col("总成本","Cost",145,"N2");
             Col("货舱 m³","Space",115,"N2"); Col("利润 / m³","Density",140,"N2");
             Col("提示","Note",150);
         }
@@ -257,7 +268,7 @@ public partial class Shell : Window
                 ? sorts.First(s=>s.PropertyName == col.SortMemberPath).Direction : null;
         Total.Text=items.Length.ToString("N0");
         Route.Text=$"{Origin.SelectedItem} → {Destination.SelectedItem}";
-        Result.Text=deals.Count>0 ? $"{deals.Count:N0} 项"+(tradeStatus.Contains("过期")?" · 已过期":"") : "暂无结果";
+        Result.Text=deals.Count>0 ? $"{(listingMode?"挂单":"即时")} {deals.Count:N0} 项"+(tradeStatus.Contains("过期")?" · 已过期":"") : "暂无结果";
         Result.ToolTip=tradeStatus;
         CountLabel.Text = $"{Table.Items.Count:N0} 条";
         Status.Text = market ? tradeStatus : "点击表头排序   ·   Shift 追加排序   ·   Ctrl+C 复制";
@@ -312,8 +323,9 @@ public partial class Shell : Window
             var p = new Limits(Value(Cash),Value(Cargo),Value(Tax),Value(Slip),Value(Freight));
             int a = Hubs[(string)Origin.SelectedItem], b = Hubs[(string)Destination.SelectedItem];
             bool old = History.IsChecked == true;
-            int strategy=Strategy.SelectedIndex;
-            var result = await Task.Run(()=>Data.Scan(path,items,a,b,p,old,source.Token,strategy));
+            int strategy=listingMode?0:Strategy.SelectedIndex;
+            ListingPlan? listing=listingMode?new(Value(Broker),int.Parse(Days.Text.Trim(),NumberStyles.None,CultureInfo.InvariantCulture),Value(Share)):null;
+            var result = await Task.Run(()=>Data.Scan(path,items,a,b,p,old,source.Token,strategy,listing));
             source.Token.ThrowIfCancellationRequested();
             deals = result.Deals;
             tradeStatus = result.Status;

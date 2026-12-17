@@ -282,6 +282,15 @@ internal static class Checks
                             try{svc.SaveHistory(file,10000043,34,emptyHistory.RootElement,null);}catch(System.IO.InvalidDataException){}
                             Require(Sync.CachedHistory(file,10000043,34)!.Days.Count==cached.Days.Count,"history rollback");
                         }
+                        svc.Save(file,3,now,1,new(){[3]=new(34,false,5,1,1)});
+                        var forecast=new ListingPlan(10,7,10);
+                        Require(Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Count==0,"listing requires history");
+                        var stamp=DateTime.UtcNow.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+                        using var sampleHistory=System.Text.Json.JsonDocument.Parse($"[{{\"date\":\"{stamp}\",\"average\":5,\"volume\":150}}]");
+                        svc.SaveHistory(file,3,34,sampleHistory.RootElement,null);
+                        var estimate=Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Single();
+                        Require(estimate.Qty==3 && estimate.Net==10.5m && estimate.SellDays==6,"listing volume and fee");
+                        Require(Data.Scan(file,[item],1,3,p,false,default).Deals.Count==0,"no instant bid");
                         var today=DateOnly.FromDateTime(DateTime.UtcNow);
                         var stats=new HistorySeries([new(today,5,10),new(today.AddDays(-6),15,2),new(today.AddDays(-7),8,60)],default,default);
                         Require(stats.Summary(7,today)==(20L,4m),"weighted history");
@@ -403,6 +412,13 @@ internal static class Checks
                     Require(w.Table.Items.Count>0,"no results");
                     foreach (Deal d in w.Table.Items)
                         Console.WriteLine(FormattableString.Invariant($"{d.Item.Id},{d.Qty},{d.Cost},{d.Net}"));
+                    w.ListingPage.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(w.Table.Items.Count==0 && w.ListingOptions.IsVisible && !w.Strategy.IsVisible,"listing isolation");
+                    await w.Compute();
+                    Require(w.Status.Text.Contains("挂单估算"),"estimate view");
+                    Console.WriteLine($"listing={w.Table.Items.Count}");
+                    w.Market.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(w.Table.Items.Count==0 && !w.ListingOptions.IsVisible,"instant isolation");
                     w.Cash.Text="0";
                     Require(w.Table.Items.Count==0,"stale results");
                     w.Library.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));

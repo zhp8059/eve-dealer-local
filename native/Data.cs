@@ -78,9 +78,11 @@ internal static class Data
         return items.ToArray();
     }
 
-    public static Snapshot Scan(string path, Item[] items, int a, int b, Limits limits, bool old, CancellationToken token,int strategy=0)
+    public static Snapshot Scan(string path, Item[] items, int a, int b, Limits limits, bool old, CancellationToken token,int strategy=0,ListingPlan? listing=null)
     {
         limits.Check();
+        listing?.Check(limits);
+        if(listing!=null && strategy!=0)throw new ArgumentException("挂单估算不参与即时装货。");
         if (a == b) throw new ArgumentException("请选两个不同的贸易中心。");
         using var db = Open(path);
         using var tx = db.BeginTransaction(deferred:true);
@@ -93,7 +95,7 @@ internal static class Data
         Dictionary<int,long> counts = [];
         using (var r = cmd.ExecuteReader())
             while (r.Read()) { stamps[r.GetInt32(0)] = r.GetInt64(1); counts[r.GetInt32(0)] = r.GetInt64(2); }
-        if (stamps.Count != 2) return new([], "缺少双站快照，请先在原版同步所选路线，再重新计算。");
+        if (stamps.Count != 2) return new([], "缺少双站快照，请先同步所选路线，再重新计算。");
         var first = DateTimeOffset.FromUnixTimeSeconds(stamps[a]).ToLocalTime();
         var last = DateTimeOffset.FromUnixTimeSeconds(stamps[b]).ToLocalTime();
         bool stale = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - stamps.Values.Min() > 900;
@@ -128,8 +130,8 @@ internal static class Data
             return book;
         }
         var asks = Book(a,false);
-        var bids = Book(b,true);
-        Dictionary<int,decimal> daily = [];
+        var bids = Book(b,listing==null);
+        Dictionary<int,long> monthly = [];
         Dictionary<int,decimal> averages = [];
         cmd.Parameters.Clear();
         cmd.Parameters.AddWithValue("$dest", b);
@@ -141,12 +143,15 @@ internal static class Data
             while (r.Read()) if (!r.IsDBNull(1))
             {
                 averages[r.GetInt32(0)] = (decimal)r.GetDouble(1);
-                daily[r.GetInt32(0)] = r.GetInt64(2)/30m;
+                monthly[r.GetInt32(0)] = r.GetInt64(2);
             }
         Deal? MatchAgain(Item item,Limits left)
         {
-            var result=Trade.Match(item,asks[item.Id],bids[item.Id],left,averages.GetValueOrDefault(item.Id));
-            return result!=null && daily.TryGetValue(item.Id,out var volume)?result with {Daily=volume}:result;
+            decimal avg=averages.GetValueOrDefault(item.Id);
+            long volume=monthly.GetValueOrDefault(item.Id);
+            var result=listing==null?Trade.Match(item,asks[item.Id],bids[item.Id],left,avg):
+                listing.Estimate(item,asks[item.Id],bids[item.Id][0].Price,left,avg,volume);
+            return result!=null && volume>0?result with {Daily=volume/30m}:result;
         }
         List<Deal> deals = [];
         foreach (var item in items)
@@ -162,6 +167,12 @@ internal static class Data
             if(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-stamps.Values.Min()>900)
                 return new([],status+" · 计算期间报价已过期，请同步");
             return new(load,$"{status} · 整单投入 {load.Sum(d=>d.Cost):N2} ISK · 货舱 {load.Sum(d=>d.Space):N2} m³ · 预计净利润 {load.Sum(d=>d.Net):N2} ISK");
+        }
+        if(listing!=null)
+        {
+            int covered=monthly.Count(x=>x.Value>=30 && asks.ContainsKey(x.Key) && bids.ContainsKey(x.Key));
+            status+=$" · 挂单估算 · 双站有报价且日均量达标 {covered:N0} 种";
+            if(covered==0)status+=" · 请在物品库选品并点击目的地成交";
         }
         return new(deals.OrderByDescending(d=>d.Net).ToList(),status);
     }

@@ -20,9 +20,27 @@ internal record Limits(decimal Cash, decimal Cargo, decimal Tax, decimal Slip, d
     }
 }
 
+internal record ListingPlan(decimal Broker,int Days,decimal Share)
+{
+    internal void Check(Limits p)
+    {
+        if(Broker<0 || Broker+p.Tax>=100 || Days is <1 or >30 || Share is <=0 or >100)
+            throw new ArgumentException("销售税与中介费合计须低于 100%，天数为 1 至 30，份额须大于 0 且不超过 100%。");
+    }
+    internal Deal? Estimate(Item item,List<Order> asks,decimal target,Limits limits,decimal average,long monthly)
+    {
+        if(monthly<30 || average<=0)return null;
+        var max=(long)decimal.Floor((decimal)monthly*Days*Share/3000);
+        if(max<1)return null;
+        var result=Trade.Match(item,asks,[new Order(target,max)],limits with {Tax=limits.Tax+Broker},average);
+        return result==null?null:result with {Note="挂单估算",SellDays=result.Qty*3000m/monthly/Share};
+    }
+}
+
 internal record Deal(Item Item, long Qty, decimal Ask, decimal Bid, decimal Cost, decimal Net, string Note)
 {
     public System.Windows.Media.ImageSource? Icon => Item.Icon;
+    public decimal? SellDays {get; init;}
     public decimal? Daily {get; init;}
     public decimal Roi => Net / Cost;
     public decimal Space => Qty * Item.Size;
