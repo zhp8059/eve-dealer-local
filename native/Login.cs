@@ -101,7 +101,9 @@ internal static class Login
 public partial class Shell
 {
     readonly Dictionary<long,LoginIdentity> identities=[];
-    void LoginWindow(object sender,RoutedEventArgs e)
+    void LoginWindow(object sender,RoutedEventArgs e)=>BuildLoginWindow(identities).ShowDialog();
+
+    internal Window BuildLoginWindow(Dictionary<long,LoginIdentity> identities)
     {
         var panel=new StackPanel{Margin=new Thickness(22)};
         var win=new Window{Owner=this,Title="EVE 身份验证 · PKCE",Width=600,Height=620,
@@ -120,6 +122,24 @@ public partial class Shell
         panel.Children.Add(new TextBox{Text=Login.Callback,IsReadOnly=true,Padding=new Thickness(6)});
         Label("选择需要核对的权限。当前只验证身份，不下载私人数据。");
         var options=new WrapPanel();
+        void SelectScopes(params string[] scopes)
+        {
+            foreach(CheckBox box in options.Children)box.IsChecked=scopes.Contains((string)box.Tag);
+        }
+        Label("按模块选择会替换当前勾选。可继续手动调整，切换角色记录时清空。");
+        var presets=new WrapPanel();
+        panel.Children.Add(presets);
+        void Preset(string label,params string[] scopes)
+        {
+            var button=new Button{Content=label,Margin=new Thickness(3)};
+            button.Click+=(_,_)=>SelectScopes(scopes);
+            presets.Children.Add(button);
+        }
+        Preset("个人库存","esi-assets.read_assets.v1");
+        Preset("蓝图与资产","esi-assets.read_assets.v1","esi-characters.read_blueprints.v1");
+        Preset("工业任务","esi-industry.read_character_jobs.v1");
+        Preset("个人交易","esi-markets.read_character_orders.v1","esi-wallet.read_character_wallet.v1");
+        Preset("清空");
         panel.Children.Add(options);
         foreach(var (name,scope) in Character.Permissions)
             options.Children.Add(new CheckBox{Content=name,Tag=scope,Foreground=Foreground,Margin=new Thickness(5),IsChecked=false});
@@ -132,6 +152,7 @@ public partial class Shell
         panel.Children.Add(forget);
         var info=Label("");
         list.SelectionChanged+=(_,_)=>{
+            SelectScopes();
             info.Text=(list.SelectedItem as LoginIdentity)?.Summary()??"";
             forget.IsEnabled=list.SelectedItem!=null;
         };
@@ -148,7 +169,7 @@ public partial class Shell
         start.Click+=async (_,_)=>{
             if(pending!=null){pending.Cancel();return;}
             using var timeout=pending=new(TimeSpan.FromMinutes(3));
-            client.IsEnabled=options.IsEnabled=list.IsEnabled=forget.IsEnabled=false;
+            client.IsEnabled=presets.IsEnabled=options.IsEnabled=list.IsEnabled=forget.IsEnabled=false;
             start.Content="取消登录";
             status.Text="等待浏览器授权，3 分钟后超时";
             try
@@ -160,7 +181,7 @@ public partial class Shell
                 identities[identity.Id]=identity;
                 list.ItemsSource=identities.Values.ToList();
                 list.SelectedItem=identity;
-                foreach(CheckBox option in options.Children)option.IsChecked=false;
+                SelectScopes();
                 status.Text=identity.Requested.Except(identity.Scopes).Any()
                     ?"身份已验证 · 部分申请权限未返回，请查看角色记录"
                     :"身份已验证 · 仅保留本次运行的角色资料";
@@ -173,11 +194,11 @@ public partial class Shell
             finally
             {
                 pending=null;
-                client.IsEnabled=options.IsEnabled=list.IsEnabled=true;
+                client.IsEnabled=presets.IsEnabled=options.IsEnabled=list.IsEnabled=true;
                 forget.IsEnabled=list.SelectedItem!=null;
                 start.Content="打开 EVE 登录";
             }
         };
-        win.ShowDialog();
+        return win;
     }
 }

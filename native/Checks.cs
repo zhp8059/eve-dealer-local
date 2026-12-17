@@ -1,3 +1,4 @@
+using Controls=System.Windows.Controls;
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
@@ -106,6 +107,32 @@ internal static class Checks
                 Require(item.Matches("TRIT") && item.Matches("34") && item.Matches("三钛"),"search");
                 var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
                 w.Show();
+                var sampleLogins=new Dictionary<long,LoginIdentity>{{42,partialLogin},{43,otherLogin}};
+                var loginView=w.BuildLoginWindow(sampleLogins);
+                var loginPanel=(Controls.StackPanel)((Controls.ScrollViewer)loginView.Content).Content;
+                var choices=loginPanel.Children.OfType<Controls.WrapPanel>().SelectMany(x=>x.Children.Cast<UIElement>()).ToArray();
+                var boxes=choices.OfType<Controls.CheckBox>().ToArray();
+                void Pick(string label)=>choices.OfType<Controls.Button>().Single(x=>Equals(x.Content,label))
+                    .RaiseEvent(new RoutedEventArgs(Controls.Button.ClickEvent));
+                string[] SelectedScopes()=>boxes.Where(x=>x.IsChecked==true).Select(x=>(string)x.Tag).ToArray();
+                Require(SelectedScopes().Length==0,"no default scopes");
+                boxes.Last().IsChecked=true;
+                Pick("个人库存");
+                Require(SelectedScopes().SequenceEqual(new[]{assetsScope}),"asset preset isolation");
+                Pick("蓝图与资产");
+                Require(SelectedScopes().Length==2 && SelectedScopes().Contains(Character.Permissions[1].Scope),"blueprint preset");
+                Pick("个人交易");
+                Require(SelectedScopes().ToHashSet().SetEquals([Character.Permissions[4].Scope,Character.Permissions[5].Scope]),"market preset");
+                Pick("清空");
+                Require(SelectedScopes().Length==0,"scope reset");
+                Pick("工业任务");
+                Require(SelectedScopes().SequenceEqual(new[]{jobsScope}),"job preset");
+                loginPanel.Children.OfType<Controls.ComboBox>().Single().SelectedIndex=1;
+                Require(SelectedScopes().Length==0,"switch clears pending scopes");
+                loginPanel.Children.OfType<Controls.Button>().Single(x=>Equals(x.Content,"移除此角色的本次验证记录"))
+                    .RaiseEvent(new RoutedEventArgs(Controls.Button.ClickEvent));
+                Require(sampleLogins.Count==1 && sampleLogins.ContainsKey(42),"forget only selected identity");
+                loginView.Close();
                 Chain? sampleChain=null;
                 if(args.Length>2)
                 {
