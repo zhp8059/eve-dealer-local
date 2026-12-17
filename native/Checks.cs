@@ -14,6 +14,8 @@ internal static class Checks
             if (!ok) throw new InvalidOperationException(test);
         }
         Console.OutputEncoding = System.Text.Encoding.UTF8;
+        static void Stage(string name) => Console.Error.WriteLine($"{DateTime.UtcNow:O} {name}");
+        Stage("startup");
         var app = Application.Current;
         app.Dispatcher.InvokeAsync(async () => {
             try
@@ -82,7 +84,8 @@ internal static class Checks
                         query.CommandText="SELECT count(*) FROM sample";
                         Require((long)query.ExecuteScalar()! ==0,"failed transaction rollback");
                     }
-                    var svc=new Sync(_=>{},CancellationToken.None);
+                    Stage("SDE validation");
+                    var svc=new Sync(Stage,CancellationToken.None);
                     string brokenJson=System.IO.Path.GetTempFileName();
                     try
                     {
@@ -105,6 +108,7 @@ internal static class Checks
                     Item[] types;
                     try
                     {
+                        Stage("SDE import");
                         types=svc.Import(args[2],target);
                         using var original=Data.Open(target);
                         using var version=original.CreateCommand();
@@ -286,7 +290,7 @@ internal static class Checks
                         Console.WriteLine($"offline jumps={direct.Count-1}");
                         Require(direct.Count>1,"offline gates");
                         using var cancel=new CancellationTokenSource();
-                        try{new Sync(s=>{if(s.Contains("星门"))cancel.Cancel();},cancel.Token).Import(args[2],target);}
+                        try{new Sync(s=>{Stage(s);if(s.Contains("星门"))cancel.Cancel();},cancel.Token).Import(args[2],target);}
                         catch(OperationCanceledException){}
                         Require(cancel.IsCancellationRequested && Sync.ReadStatic(target,build).Length==types.Length,"static rollback");
                     }
@@ -950,6 +954,7 @@ internal static class Checks
                 Require(w.Table.Items.Count>0 && w.Table.Items.Count<500,"filter");
                 Require(w.Table.Items.Cast<Item>().Select(i=>i.Id).SequenceEqual(w.Table.Items.Cast<Item>().Select(i=>i.Id).OrderDescending()),"numeric sort");
                 w.Query.Clear();
+                Stage("trade baseline");
                 if (args.Length>1)
                 {
                     await w.LoadData(args[1]);
