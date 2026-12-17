@@ -350,6 +350,7 @@ internal static class Checks
                             db.Open();
                             using var cmd=db.CreateCommand();
                             cmd.CommandText="""
+                                INSERT INTO activity_skills VALUES(12,'manufacturing',3380,5),(12,'manufacturing',999,2);
                                 INSERT INTO blueprint_activities VALUES(10,'manufacturing',100),(12,'manufacturing',100);
                                 INSERT INTO blueprints VALUES('char:2',81,10,-1,0,0,-1,6,'库',0),('char:2',82,12,-1,0,0,-1,6,'库',0);
                                 INSERT INTO assets VALUES('char:2',91,4,4,77,'仓',0),('char:2',92,5,2,77,'仓',0);
@@ -377,6 +378,13 @@ internal static class Checks
                         Require(compared.Single(x=>x.Id==3380).Gap==-2 && compared.Single(x=>x.Id==3387).Gap==null,"skill differences");
                         Require(SkillDifference.Compare(new(){[1]=0},new(){[1]=3},[new(1,"示例","Example","",0)]).Single()
                             is {Gap:3,Name:"示例"},"known zero level");
+                        List<PilotOption> pilotChoices=[];
+                        var bestPilot=Schedule.Build(file,[new(corp,1,1)],options:pilotChoices);
+                        Require(pilotChoices.Count==2 && bestPilot.Single().Pilot=="A #1" &&
+                            pilotChoices.Single(c=>c.Pilot=="A #1").Duration?.TotalSeconds==4080,"fastest eligible pilot");
+                        pilotChoices.Clear();
+                        Schedule.Build(file,[new(available,1,1)],options:pilotChoices);
+                        Require(pilotChoices.Single().Pilot=="B #2","personal recommendation isolation");
                         var plan=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(second,1,1)]);
                         Require(plan[0].Finish.TotalSeconds==4963 && plan[1].Finish.TotalSeconds==4080 &&
                             plan[1].Start==TimeSpan.Zero && plan[1].Pilot=="A #1" &&
@@ -385,6 +393,9 @@ internal static class Checks
                         try{Schedule.Build(file,[new(available,5,1),new(available,3,1)]);}
                         catch(InvalidOperationException ex){excess=ex.Message.Contains("流程不足");}
                         Require(excess,"cumulative runs");
+                        pilotChoices.Clear();
+                        Require(Schedule.Build(file,[new(available with {Id=82,Type=12},1,1)],options:pilotChoices).Count==0 &&
+                            pilotChoices.Single().Reason.Contains("3 → 5") && pilotChoices.Single().Reason.Contains("未记录 → 2"),"insufficient and unknown levels");
                         var supplier=available with {Id=81,Type=10,Me=0};
                         var linked=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(supplier,3,1)],true);
                         Require(linked.Single(x=>x.Id==30).Parents=="81" && linked.Single(x=>x.Id==50).Parents=="" &&

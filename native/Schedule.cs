@@ -13,6 +13,11 @@ internal record Planned(string Pilot,int Slot,string Name,long Id,int Runs,TimeS
     public TimeSpan Duration=>Finish-Start;
 }
 
+internal record PilotOption(string Pilot,int Slots,TimeSpan? Duration,string Reason)
+{
+    public string Status=>Duration.HasValue?"可排程":"受限";
+}
+
 internal static class Schedule
 {
     sealed record Pilot(long Id,string Name,long Corp,Dictionary<int,int> Skills,long[] Free);
@@ -37,7 +42,7 @@ internal static class Schedule
         return result;
     }
 
-    internal static List<Planned> Build(string file,IEnumerable<Work> orders,bool dependencies=false,decimal materialFactor=1,bool useStock=false,long? site=null)
+    internal static List<Planned> Build(string file,IEnumerable<Work> orders,bool dependencies=false,decimal materialFactor=1,bool useStock=false,long? site=null,List<PilotOption>? options=null)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
@@ -63,6 +68,7 @@ internal static class Schedule
         Dictionary<(string,long),(long Used,long Free)> instances=[];
         List<Planned> plan=[];
         var jobs=orders.ToList();
+        if(options!=null && jobs.Count!=1)throw new ArgumentException("请只选择一张蓝图。");
         var parents=jobs.Select(_=>new HashSet<int>()).ToArray();
         if(dependencies)
         {
@@ -168,10 +174,14 @@ internal static class Schedule
                         throw new InvalidOperationException(label+" 缺少有效 TE 或工时");
                     seconds=(decimal)r.GetInt64(3)*runs*(1-r.GetInt32(2)/100m)*factor;
                 }
-                cmd.CommandText="SELECT skill_type_id,level FROM activity_skills WHERE blueprint_type_id=$type AND activity='manufacturing'";
-                List<(int Id,int Level)> requirements=[];
+                cmd.CommandText="""
+                    SELECT s.skill_type_id,s.level,coalesce(t.name,t.name_en,'技能')
+                    FROM activity_skills s LEFT JOIN types t ON t.type_id=s.skill_type_id
+                    WHERE s.blueprint_type_id=$type AND s.activity='manufacturing' ORDER BY s.skill_type_id
+                    """;
+                List<(int Id,int Level,string Name)> requirements=[];
                 using(var r=cmd.ExecuteReader())
-                    while(r.Read())requirements.Add((r.GetInt32(0),r.GetInt32(1)));
+                    while(r.Read())requirements.Add((r.GetInt32(0),r.GetInt32(1),r.GetString(2)));
                 Pilot? chosen=null;
                 long start=0,end=long.MaxValue;
                 int slot=0;
@@ -180,19 +190,29 @@ internal static class Schedule
                 {
                     if(bp.Scope!=$"char:{pilot.Id}" && !(pilot.Corp>0&&bp.Scope==$"corp:{pilot.Corp}"))continue;
                     var skills=pilot.Skills;
-                    var missing=requirements.Where(s=>skills.GetValueOrDefault(s.Id)<s.Level).Select(s=>$"{s.Id} 需 {s.Level} 级").ToArray();
-                    if(missing.Length>0){reasons.Add(pilot.Name+" 技能不足或未同步 "+string.Join("、",missing));continue;}
-                    if(pilot.Free.Length==0){reasons.Add(pilot.Name+" 无空闲制造槽");continue;}
+                    var missing=requirements.Where(s=>skills.GetValueOrDefault(s.Id)<s.Level)
+                        .Select(s=>$"{s.Name} #{s.Id} {(skills.TryGetValue(s.Id,out int actual)?actual.ToString():"未记录")} → {s.Level} 级").ToList();
+                    if(pilot.Free.Length==0)missing.Add("无空闲制造槽");
+                    string name=$"{pilot.Name} #{pilot.Id}";
+                    if(missing.Count>0)
+                    {
+                        string reason=string.Join("、",missing);
+                        reasons.Add(name+" "+reason);
+                        options?.Add(new(name,pilot.Free.Length,null,reason));
+                        continue;
+                    }
                     long free=pilot.Free.Min();
                     long from=Math.Max(free,ready);
                     decimal duration=seconds*(1-.04m*skills.GetValueOrDefault(3380))*(1-.03m*skills.GetValueOrDefault(3388));
                     long finish=checked(from+Math.Max(1,(long)decimal.Round(duration)));
+                    options?.Add(new(name,pilot.Free.Length,TimeSpan.FromSeconds(finish-from),"必需技能满足"));
                     if(finish>=end)continue;
                     chosen=pilot;
                     slot=Array.IndexOf(pilot.Free,free);
                     start=from;
                     end=finish;
                 }
+                if(chosen==null && options is {Count:>0})return plan;
                 if(chosen==null)throw new InvalidOperationException(label+" · "+(reasons.Count==0?"未找到所属角色或军团成员":string.Join(" / ",reasons)));
                 chosen.Free[slot]=end;
                 instances[key]=(used+runs,end);
@@ -221,6 +241,8 @@ public partial class Shell
         DockPanel.SetDock(actions,Dock.Top);
         panel.Children.Add(actions);
         actions.Children.Add(button);
+        var recommend=new Button{Content="选中蓝图推荐角色",Padding=new Thickness(6)};
+        actions.Children.Add(recommend);
         var linked=new CheckBox{Content="依赖排程 / 采购抵扣计划产出",Foreground=Foreground,Margin=new Thickness(6),VerticalAlignment=VerticalAlignment.Center};
         actions.Children.Add(linked);
         actions.Children.Add(new TextBlock{Text="  设施材料倍率 ",VerticalAlignment=VerticalAlignment.Center});
@@ -277,6 +299,9 @@ public partial class Shell
         var routes=GridOf(("所属方","Owner",210),("材料","Name",175),("类型 ID","Type",90),("来源","From",220),
             ("目的地 ID","Destination",150),("调拨数量","Quantity",115));
         routes.Visibility=Visibility.Collapsed;
+        var pilots=GridOf(("角色","Pilot",190),("状态","Status",95),("空闲槽","Slots",90),("预计工时","Duration",140),("技能与限制","Reason",480));
+        pilots.Visibility=Visibility.Collapsed;
+        results.Children.Add(pilots);
         results.Children.Add(routes);
         results.Children.Add(output);
         results.Children.Add(cart);
@@ -284,7 +309,8 @@ public partial class Shell
         panel.Children.Add(results);
         void Clear()
         {
-            output.ItemsSource=cart.ItemsSource=routes.ItemsSource=null;
+            pilots.Visibility=Visibility.Collapsed;
+            pilots.ItemsSource=output.ItemsSource=cart.ItemsSource=routes.ItemsSource=null;
             haul.Visibility=routes.Visibility=Visibility.Collapsed;
             toggle.Content="查看调拨";
             copy.Content="复制多买";
@@ -372,6 +398,29 @@ public partial class Shell
             var selectedMoves=SelectedMoves();
             try{Clipboard.SetText(Transfer.Checklist(selectedMoves));}
             catch(System.Runtime.InteropServices.ExternalException){status.Text="剪贴板正忙，请稍后重试。";}
+        };
+        input.SelectionChanged+=(_,_)=>{if(pilots.Visibility==Visibility.Visible)Clear();};
+        recommend.Click+=async (_,_)=>{
+            input.CommitEdit(DataGridEditingUnit.Cell,true);
+            input.CommitEdit(DataGridEditingUnit.Row,true);
+            Clear();
+            if(input.SelectedItems.Count!=1 || input.SelectedItem is not ScheduleInput selectedJob)
+            {status.Text="请在上表选中一张蓝图。";return;}
+            actions.IsEnabled=input.IsEnabled=false;
+            output.Visibility=cart.Visibility=Visibility.Collapsed;
+            status.Text="正在核对角色技能和可用制造槽…";
+            try
+            {
+                var job=selectedJob.Job();
+                List<PilotOption> choices=[];
+                var plan=await Task.Run(()=>Schedule.Build(file,[job],options:choices));
+                pilots.ItemsSource=choices.OrderBy(x=>x.Duration==null).ThenBy(x=>x.Duration).ToList();
+                pilots.Visibility=Visibility.Visible;
+                status.Text=(plan.Count==0?"暂无可排程角色":$"推荐 {plan[0].Pilot} · {plan[0].Duration}")+
+                    " · 单工单按最短工时比较，仅使用缓存与手工技能，未核对材料和军团职位。";
+            }
+            catch(Exception ex){status.Text=ex.Message;}
+            finally{actions.IsEnabled=input.IsEnabled=true;}
         };
         button.Click+=async (_,_)=>await Calculate(false);
         shopping.Click+=async (_,_)=>await Calculate(true);
