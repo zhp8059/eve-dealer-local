@@ -9,14 +9,15 @@ internal record Invented(string Name,int Runs,decimal Probability)
 {
     public override string ToString()=>Name;
 }
-internal record InventionQuote(string Decoder,decimal Chance,int Runs,decimal? Attempt,decimal? PerRun,decimal? Allocated,decimal? Whole);
+internal record InventionQuote(string Decoder,decimal Chance,int Runs,decimal? Attempt,decimal? PerRun,decimal? Allocated,decimal? Whole,
+    int Copies,long Surplus,decimal Attempts,int MeDelta,int TeDelta);
 internal record Invention(List<Invented> Products,List<Material> Inputs,Dictionary<int,decimal?> Prices,string Source)
 {
     // Same type IDs and modifiers as app/dealer/invention.py.
-    static readonly (int Id,string Name,decimal Chance,int Runs)[] Options=[
-        (0,"不使用",1,0),(34201,"加速装置",1.2m,1),(34202,"获取装置",1.8m,4),
-        (34203,"放大装置",.6m,9),(34204,"等价装置",1.5m,3),(34205,"处理装置",1.1m,0),
-        (34206,"对称装置",1,2),(34207,"优化的获取装置",1.9m,2),(34208,"优化的放大装置",.9m,7)];
+    static readonly (int Id,string Name,decimal Chance,int Runs,int Me,int Te)[] Options=[
+        (0,"不使用",1,0,0,0),(34201,"加速装置",1.2m,1,2,10),(34202,"获取装置",1.8m,4,-1,4),
+        (34203,"放大装置",.6m,9,-2,2),(34204,"等价装置",1.5m,3,1,-2),(34205,"处理装置",1.1m,0,3,6),
+        (34206,"对称装置",1,2,1,8),(34207,"优化的获取装置",1.9m,2,1,-2),(34208,"优化的放大装置",.9m,7,2,0)];
 
     internal List<(int Id,string Name,int Level)> Required {get;init;}=[];
 
@@ -63,7 +64,9 @@ internal record Invention(List<Invented> Products,List<Material> Inputs,Dictiona
             int runs=checked(product.Runs+option.Runs);
             decimal? attempt=baseCost+(option.Id==0?0m:Prices.GetValueOrDefault(option.Id));
             decimal? success=attempt/chance;
-            rows.Add(new(option.Name,chance,runs,attempt,success/runs,success*target/runs,success*decimal.Ceiling((decimal)target/runs)));
+            int copies=1+(target-1)/runs;
+            rows.Add(new(option.Name,chance,runs,attempt,success/runs,success*target/runs,success*copies,
+                copies,(long)copies*runs-target,copies/chance,option.Me,option.Te));
         }
         return rows;
     }
@@ -172,6 +175,15 @@ public partial class Shell
         foreach(var (label,key,width,format) in new[]{("解码器","Decoder",158,""),("成功率","Chance",100,"P2"),("每张流程","Runs",95,"N0"),
             ("单次成本","Attempt",135,"N2"),("每流程期望","PerRun",145,"N2"),("目标分摊","Allocated",145,"N2"),("整张期望总额","Whole",165,"N2")})
             grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key){TargetNullValue="缺价",StringFormat=format}});
+        var details=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
+        DockPanel.SetDock(details,Dock.Bottom);
+        panel.Children.Add(details);
+        grid.SelectionMode=DataGridSelectionMode.Single;
+        grid.SelectionChanged+=(_,_)=>{
+            details.Text=grid.SelectedItem is InventionQuote row
+                ?$"{row.Decoder} · 需成功 {row.Copies:N0} 张 · 剩余 {row.Surplus:N0} 流程 · 期望尝试 {row.Attempts:N2} 次 · 解码器修正 ME {row.MeDelta:+0;-0;0} / TE {row.TeDelta:+0;-0;0}"
+                :"";
+        };
         panel.Children.Add(grid);
         void Refresh()
         {
@@ -194,6 +206,7 @@ public partial class Shell
                     throw new ArgumentException("请检查流程、倍率和费用，小数使用英文句点。");
                 var rows=data.Compare(selected,n,cost,multiplier);
                 grid.ItemsSource=rows.OrderBy(x=>x.Whole??decimal.MaxValue).ToList();
+                grid.SelectedIndex=0;
                 note.Text=$"{data.Source} · {(usePilot?"角色":"手填")}倍率 {multiplier:0.######} · 单次材料："+string.Join("、",data.Inputs.Select(x=>$"{x.Name} × {x.Needed}"+(x.Reference==null?"（缺价）":"")))+
                     "\n按整张期望总额排序，分摊仅计目标流程。费用默认 0，请补填。仅模拟，不保证成功，未计后续制造。";
             }

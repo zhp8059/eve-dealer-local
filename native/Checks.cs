@@ -136,6 +136,10 @@ internal static class Checks
                         var quotes=trial.Compare(trial.Products.Single(),5,20,1);
                         Require(quotes.Count==9 && quotes[0].Whole==480 && quotes[0].Allocated==300 &&
                             quotes[1].Chance==.6m && quotes[1].Runs==5 && quotes[1].Attempt==130 && quotes[2].Whole==null,"decryptor costs");
+                        Require(quotes[0] is {Copies:2,Surplus:3,Attempts:4,MeDelta:0,TeDelta:0} &&
+                            quotes[1] is {Copies:1,Surplus:0,MeDelta:2,TeDelta:10} &&
+                            quotes[2] is {Copies:1,Surplus:3,MeDelta:-1} &&
+                            trial.Compare(trial.Products.Single(),int.MaxValue,0,1)[0].Surplus==1,"invention whole copies and modifiers");
                         Require(trial.Compare(trial.Products.Single(),1,0,2)[1].Chance==1,"invention cap");
                         using(var lookup=Data.Open(target))
                         using(var find=lookup.CreateCommand())
@@ -157,6 +161,9 @@ internal static class Checks
                             dialog.Show();
                             var comparison=(System.Windows.Controls.DataGrid)((System.Windows.Controls.DockPanel)dialog.Content).Children[^1];
                             Require(comparison.Items.Count==9 && comparison.Items.Cast<InventionQuote>().All(x=>x.Whole==null),"invention real SDE");
+                            comparison.SelectedIndex=1;
+                            var quoteDetail=(System.Windows.Controls.TextBlock)((System.Windows.Controls.DockPanel)dialog.Content).Children[^2];
+                            Require(quoteDetail.Text.Contains("加速装置") && quoteDetail.Text.Contains("TE +10"),"decryptor selection");
                             Console.WriteLine($"invention={sourceId} products={sampleInvention.Products.Count}");
                             dialog.Close();
                         }
