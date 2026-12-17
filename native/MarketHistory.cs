@@ -174,20 +174,23 @@ public partial class Shell
         }).ToArray();
     }
 
-    internal static async Task<int> FillHistory(string file,int type,Func<int,int,Task<HistorySeries>> download,
-        Action<string> progress,CancellationToken stop)
+    internal static (string,int,int)[] HistoryRegions(int type)=>Hubs.Select(h=>(h.Key,h.Value,type)).ToArray();
+
+    internal static async Task<int> FillHistory(string file,(string Label,int Region,int Type)[] requests,Func<int,int,Task<HistorySeries>> download,
+        Action<string> progress,CancellationToken stop,Action<int,int>? completed=null)
     {
         int updated=0,index=0;
-        foreach(var (hub,region) in Hubs)
+        foreach(var (hub,region,type) in requests)
         {
             stop.ThrowIfCancellationRequested();
-            progress($"正在检查 {hub} · {++index}/{Hubs.Count}");
+            progress($"正在检查 {hub} · {++index}/{requests.Length}");
             var cache=Sync.CachedHistory(file,region,type);
             var now=DateTimeOffset.UtcNow;
-            if(cache!=null && cache.Fetched<=now && cache.Expires>now)continue;
+            if(cache!=null && cache.Fetched<=now && cache.Expires>now){completed?.Invoke(updated,index-updated);continue;}
             stop.ThrowIfCancellationRequested();
             await download(region,type);
             updated++;
+            completed?.Invoke(updated,index-updated);
         }
         return updated;
     }
@@ -217,6 +220,13 @@ public partial class Shell
         var fill=new Button{Content="补齐五大星域",Margin=new Thickness(8,0,0,0),IsEnabled=false};
         range.Children.Add(fill);
         details.Children.Add(range);
+        var products=Table.SelectedItems.Cast<object>().Select(row=>row is Deal d ? d.Item : row as Item)
+            .OfType<Item>().DistinctBy(x=>x.Id).ToArray();
+        var many=new CheckBox{Content=$"仅补齐所选星域的选中商品（{products.Length} 种商品）",
+            Foreground=Foreground,Visibility=products.Length>1 ? Visibility.Visible : Visibility.Collapsed};
+        many.Checked+=(_,_)=>fill.Content="补齐选中商品";
+        many.Unchecked+=(_,_)=>fill.Content="补齐五大星域";
+        details.Children.Add(many);
         var comparison=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,Background=Table.Background,Foreground=Table.Foreground,
             RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
             HeadersVisibility=DataGridHeadersVisibility.Column,ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
@@ -325,24 +335,32 @@ public partial class Shell
             if(pending!=null){pending.Cancel();return;}
             using var batch=new CancellationTokenSource(TimeSpan.FromMinutes(5));
             pending=batch;
+            many.IsEnabled=false;
+            var hub=(string)hubPicker.SelectedItem;
+            var requests=many.IsChecked==true
+                ? products.Select(x=>(x.Name,Hubs[hub],x.Id)).ToArray()
+                : HistoryRegions(selected.Id);
             hubPicker.IsEnabled=false;
             fill.Content="取消补齐";
             compare.IsExpanded=true;
             var progress=new Progress<string>(text=>{if(pending==batch)batchStatus.Text=text;});
             var service=new Sync(_=>{},batch.Token);
+            int saved=0,skipped=0;
+            string Counts(int failed)=>$"共 {requests.Length} 项 · 成功 {saved} · 跳过 {skipped} · 失败 {failed}";
             try
             {
-                int updated=await Task.Run(()=>FillHistory(file,selected.Id,service.DownloadHistory,
-                    ((IProgress<string>)progress).Report,batch.Token),batch.Token);
-                batchStatus.Text=$"已检查五大星域 · 新下载 {updated} 个 · 复用 {Hubs.Count-updated} 个";
+                await Task.Run(()=>FillHistory(file,requests,service.DownloadHistory,
+                    ((IProgress<string>)progress).Report,batch.Token,(n,k)=>(saved,skipped)=(n,k)),batch.Token);
+                batchStatus.Text=Counts(0);
             }
-            catch(OperationCanceledException){batchStatus.Text="已取消或超时，保留已完成的星域。";}
-            catch(Exception ex){batchStatus.Text="补齐中断，已完成的星域已保存。"+ex.Message;}
+            catch(OperationCanceledException){batchStatus.Text=Counts(0)+" · 已取消或超时，保留已完成的记录。";}
+            catch(Exception ex){batchStatus.Text=Counts(1)+" · 补齐中断，已完成的记录已保存。"+ex.Message;}
             finally
             {
                 pending=null;
                 hubPicker.IsEnabled=true;
-                fill.Content="补齐五大星域";
+                many.IsEnabled=true;
+                fill.Content=many.IsChecked==true?"补齐选中商品":"补齐五大星域";
             }
             if(!win.IsVisible)return;
             if(path==Sync.Market)InvalidateDeals();

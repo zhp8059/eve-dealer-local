@@ -772,16 +772,21 @@ internal static class Checks
                             requestedRegions.Add(region);
                             return Task.FromResult(Sync.CachedHistory(file,10000002,type)!);
                         }
-                        int filled=await Shell.FillHistory(file,34,SampleDownload,_=>{},default);
+                        int filled=await Shell.FillHistory(file,Shell.HistoryRegions(34),SampleDownload,_=>{},default);
                         Require(filled==requestedRegions.Distinct().Count() && filled>=2 &&
                             !requestedRegions.Contains(10000002) && !requestedRegions.Contains(10000032),"skip current history");
                         using(var interrupted=new CancellationTokenSource())
                         {
                             requestedRegions.Clear();
-                            try{await Shell.FillHistory(file,34,SampleDownload,_=>interrupted.Cancel(),interrupted.Token);}
+                            try{await Shell.FillHistory(file,Shell.HistoryRegions(34),SampleDownload,_=>interrupted.Cancel(),interrupted.Token);}
                             catch(OperationCanceledException){}
                             Require(requestedRegions.Count==0,"cancel batch history");
                         }
+                        var requestedTypes=new List<int>();
+                        (int,int) totals=default;
+                        int countFilled=await Shell.FillHistory(file,[("cached",10000002,34),("new",10000002,9876543)],
+                            (region,type)=>{Require(region==10000002,"batch region");requestedTypes.Add(type);return SampleDownload(region,34);},_=>{},default,(n,k)=>totals=(n,k));
+                        Require(totals==(1,1) && countFilled==1 && requestedTypes.SequenceEqual(new[]{9876543}),"batch cache per product");
                         var historyWin=w.HistoryWindow(item,file);
                         historyWin.Opacity=0;
                         historyWin.ShowInTaskbar=false;
@@ -798,7 +803,7 @@ internal static class Checks
                             historyTable.Items.Count==1 && historyTable.Items[0] is MarketDay {Volume:150},"region history switch");
                         var infoPanel=(System.Windows.Controls.StackPanel)((System.Windows.Controls.ScrollViewer)historyPanel.Children[1]).Content;
                         var interval=(System.Windows.Controls.ComboBox)((System.Windows.Controls.StackPanel)infoPanel.Children[1]).Children[1];
-                        var expander=(System.Windows.Controls.Expander)infoPanel.Children[2];
+                        var expander=infoPanel.Children.OfType<System.Windows.Controls.Expander>().Single(x=>x.Content is System.Windows.Controls.DataGrid);
                         var salesGrid=(System.Windows.Controls.DataGrid)expander.Content;
                         expander.IsExpanded=true;
                         interval.SelectedItem=90;
