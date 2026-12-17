@@ -695,6 +695,21 @@ internal static class Checks
                         try{new Sync(_=>{},new CancellationToken(true)).Save(file,2,now,1,new(){[2]=new(34,true,9,5,1)});}
                         catch(OperationCanceledException){}
                         Require(Data.Scan(file,[item],1,2,p,false,default).Deals.Single().Net==20,"snapshot rollback");
+                        const int hub=10000002;
+                        Dictionary<long,Sync.Row> snapshot=new(){[11]=new(34,true,3,5,1),[12]=new(34,false,4,5,1)};
+                        svc.Save(file,hub,now,1,snapshot);
+                        bool staleRejected=false,sideRejected=false;
+                        try{svc.Save(file,hub,now-5,1,snapshot);}
+                        catch(System.IO.InvalidDataException){staleRejected=true;}
+                        snapshot[12]=snapshot[12] with {Qty=0};
+                        try{svc.Save(file,hub,now,1,snapshot);}
+                        catch(System.IO.InvalidDataException){sideRejected=true;}
+                        using(var check=Data.Open(file))
+                        using(var verify=check.CreateCommand())
+                        {
+                            verify.CommandText=$"SELECT count(*) FROM hub_orders JOIN hub_sync USING(region) WHERE region={hub} AND stamp={now} AND qty>0";
+                            Require(staleRejected && sideRejected && (long)verify.ExecuteScalar()! == 2,"reject stale or one-sided hub refresh");
+                        }
                         if(args.Length>4)
                         {
                             using var history=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(args[4]));
