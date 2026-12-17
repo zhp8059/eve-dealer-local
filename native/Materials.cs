@@ -250,6 +250,8 @@ public partial class Shell
                !int.TryParse(me.Text,out int efficiency)||!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier))
             {result.Text="请检查蓝图类型 ID、流程、ME 和倍率。";return;}
             bool reaction=mode.SelectedIndex==1;
+            if(!Money(install,out var installation)||!Money(freight,out var transport))
+            {result.Text="安装费和运费必须是非负数。";return;}
             if(expand)
             {
                 if(inventory.IsChecked==true){result.Text="多层对比按全部材料计算，请先取消库存抵扣。";return;}
@@ -260,8 +262,8 @@ public partial class Shell
                     var chain=await Task.Run(()=>Materials.Expand(file,type,count,efficiency,multiplier,reaction,instance));
                     if(current==revision && win.IsVisible)
                     {
-                        result.Text="多层对比仅计算材料成本。单层利润请点击计算。";
-                        ChainWindow(win,chain).ShowDialog();
+                        result.Text="多层对比含所填安装费和运费。单层利润请点击计算。";
+                        ChainWindow(win,chain,installation,transport).ShowDialog();
                     }
                 }
                 catch(Exception ex){if(current==revision)result.Text=ex.Message;}
@@ -271,8 +273,7 @@ public partial class Shell
             static bool Money(TextBox box,out decimal n)=>decimal.TryParse(box.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out n)&&n>=0;
             decimal price=0;
             bool quoted=!string.IsNullOrWhiteSpace(sale.Text);
-            if((quoted&&(!Money(sale,out price)||price==0))||!Money(fees,out var rate)||rate>=100||
-                !Money(install,out var installation)||!Money(freight,out var transport))
+            if((quoted&&(!Money(sale,out price)||price==0))||!Money(fees,out var rate)||rate>=100)
             {result.Text="单价可留空，输入时须大于零。费用不能为负，费率须小于 100%。";return;}
             bool useStock=inventory.IsChecked==true;
             compare.IsEnabled=calculate.IsEnabled=false;

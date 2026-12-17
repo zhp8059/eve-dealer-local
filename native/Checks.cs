@@ -55,6 +55,7 @@ internal static class Checks
                 Require(Trade.Match(item,[new(10,5,4)],[new(15,3)],p,0)==null,"ask minimum");
                 Require(Trade.Match(item,[new(10,4)],[new(20,4)],new(24,10,10,10,1),0)?.Net==8.4m,"fees");
                 Require(item.Matches("TRIT") && item.Matches("34") && item.Matches("三钛"),"search");
+                Chain? sampleChain=null;
                 if(args.Length>2)
                 {
                     using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:"))
@@ -100,6 +101,7 @@ internal static class Checks
                         int nestedId=Convert.ToInt32(version.ExecuteScalar());
                         original.Close();
                         var nested=Materials.Expand(target,nestedId,1,0,1,false,null,target+".missing");
+                        sampleChain=nested;
                         Require(nested.Steps.Count>0 && nested.Purchases.Count>0,"real multi-level manufacturing");
                         Console.WriteLine($"chain blueprint={nestedId} steps={nested.Steps.Count} purchases={nested.Purchases.Count}");
                         Require(build>0,"archive build");
@@ -295,6 +297,10 @@ internal static class Checks
                         Require(expanded.Steps.Count==2 && expanded.Steps[0].Runs==2 && expanded.Steps[1].Extra==1 &&
                             expanded.Purchases.Single().Needed==7 && expanded.Cost==14 && expanded.Direct==50 &&
                             Math.Abs(expanded.Steps[1].Make!.Value-14m/6)<0.00001m,"make vs buy");
+                        var charged=expanded.Reprice(4,4).Reprice(1,6);
+                        Require(charged.Cost==24 && charged.Installation==10 && charged.Steps[0].Make==2 &&
+                            charged.Steps[1].Make==4 && charged.Direct==50 && expanded.Cost==14,"chain fees once");
+                        Require(charged.Reprice(4,0).Cost==20 && (charged with {Purchases=[new(5,"缺价",1,7,null)]}).Reprice().Cost==null,"fee reset and missing price");
                         bool cycle=false;
                         try{Materials.Expand(file,12,1,0,1,false,null);}
                         catch(InvalidOperationException ex){cycle=ex.Message.Contains("循环");}
@@ -492,7 +498,7 @@ internal static class Checks
                     calc.Opacity=0;
                     calc.Show();
                     calc.Close();
-                    var preview=w.ChainWindow(w,Materials.Expand(args[1],681,2,10,1,false,null));
+                    var preview=w.ChainWindow(w,sampleChain??Materials.Expand(args[1],681,2,10,1,false,null),20,3);
                     preview.ShowInTaskbar=false;
                     preview.Opacity=0;
                     preview.Width=680;
@@ -502,6 +508,15 @@ internal static class Checks
                     var sections=(System.Windows.Controls.Grid)((System.Windows.Controls.DockPanel)preview.Content).Children[^1];
                     foreach(System.Windows.Controls.GroupBox section in sections.Children)
                         Require(((System.Windows.Controls.DataGrid)section.Content).ActualHeight>50,"chain tables visible");
+                    if(sampleChain!=null)
+                    {
+                        var controls=(System.Windows.Controls.WrapPanel)((System.Windows.Controls.DockPanel)preview.Content).Children[2];
+                        var jobsGrid=(System.Windows.Controls.DataGrid)((System.Windows.Controls.GroupBox)sections.Children[0]).Content;
+                        jobsGrid.SelectedIndex=0;
+                        ((System.Windows.Controls.TextBox)controls.Children[1]).Text="12.75";
+                        ((System.Windows.Controls.Button)controls.Children[2]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        Require(jobsGrid.SelectedItem is ComponentCost { Fee:12.75m } && controls.ActualHeight>0,"edit fee in small window");
+                    }
                     preview.Close();
                     w.Market.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     w.Width=680;w.Height=460;
