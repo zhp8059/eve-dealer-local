@@ -154,15 +154,27 @@ public partial class Shell
         var selected=SelectedProduct;
         if(selected==null){SyncLabel.Text="先在物品库或贸易表选择一个商品。";return;}
         if(!File.Exists(Sync.Market)){SyncLabel.Text="请先同步当前路线以建立公开行情库。";return;}
-        string hub=(string)Destination.SelectedItem;
-        int region=Hubs[hub];
+        HistoryWindow(selected,Sync.Market).ShowDialog();
+    }
+
+    internal Window HistoryWindow(Item selected,string file)
+    {
+        var hubPicker=new ComboBox{ItemsSource=Hubs.Keys.ToArray(),SelectedItem=Destination.SelectedItem,
+            HorizontalAlignment=HorizontalAlignment.Left,MinWidth=140,Margin=new Thickness(0,0,0,6)};
+        System.Windows.Automation.AutomationProperties.SetName(hubPicker,"成交星域（按贸易中心选择）");
         var panel=new DockPanel{Margin=new Thickness(18)};
-        var win=new Window{Owner=this,Content=panel,Title=$"{selected.Name} · {hub} 所在星域成交",Background=Background,
+        var win=new Window{Owner=this,Content=panel,Title=$"{selected.Name} · 星域成交",Background=Background,
             Foreground=Foreground,FontFamily=FontFamily,FontSize=14,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(730,SystemParameters.WorkArea.Width),Height=Math.Min(820,SystemParameters.WorkArea.Height)};
+        DockPanel.SetDock(hubPicker,Dock.Top);
+        panel.Children.Add(hubPicker);
         var summary=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)};
-        DockPanel.SetDock(summary,Dock.Top);
-        panel.Children.Add(summary);
+        var details=new StackPanel();
+        details.Children.Add(summary);
+        var scroll=new ScrollViewer{Content=details,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        win.SizeChanged+=(_,_)=>scroll.MaxHeight=Math.Max(80,win.ActualHeight-250);
+        DockPanel.SetDock(scroll,Dock.Top);
+        panel.Children.Add(scroll);
         var period=new ComboBox{ItemsSource=new[]{7,30,90},SelectedIndex=1,Width=70,HorizontalAlignment=HorizontalAlignment.Left};
         var chart=new Canvas{Height=114,ClipToBounds=true};
         var legend=new TextBlock{TextWrapping=TextWrapping.Wrap};
@@ -171,8 +183,7 @@ public partial class Shell
         graphs.Children.Add(chart);
         graphs.Children.Add(legend);
         var trends=new Expander{Header="成交趋势 · 选择天数 · 橙线为日均价，蓝柱为成交量",Content=graphs,IsExpanded=win.Height>=700,Foreground=Foreground};
-        DockPanel.SetDock(trends,Dock.Top);
-        panel.Children.Add(trends);
+        details.Children.Add(trends);
         HistorySeries? displayed=null;
         void Draw()
         {
@@ -187,8 +198,8 @@ public partial class Shell
         foreach(var (title,key,format) in new[]{("日期 UTC","Day","yyyy-MM-dd"),("成交数量","Volume","N0"),("平均价格 ISK","Average","N2")})
             table.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(key){StringFormat=format},Width=200});
         panel.Children.Add(table);
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        win.Closed+=(_,_)=>timeout.Cancel();
+        CancellationTokenSource? pending=null;
+        win.Closed+=(_,_)=>pending?.Cancel();
         void Render(HistorySeries series)
         {
             displayed=series;
@@ -201,25 +212,43 @@ public partial class Shell
                 summary.Text+="\n"+series.Comparison(days,today);
             if(path!=Sync.Market)summary.Text+="\n当前使用旧库行情，新增历史仅用于独立行情库。";
         }
-        win.Loaded+=async (_,_)=>{
+        async Task LoadHub()
+        {
+            pending?.Cancel();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            pending=timeout;
+            string hub=(string)hubPicker.SelectedItem;
+            int region=Hubs[hub];
+            win.Title=$"{selected.Name} · {hub} 所在星域成交";
+            displayed=null;
+            table.ItemsSource=null;
+            chart.Children.Clear();
+            legend.Text="";
+            scroll.ScrollToTop();
             try
             {
                 summary.Text="正在读取历史成交，关闭窗口可取消。";
-                var cache=await Task.Run(()=>Sync.CachedHistory(Sync.Market,region,selected.Id));
+                var cache=await Task.Run(()=>Sync.CachedHistory(file,region,selected.Id));
+                timeout.Token.ThrowIfCancellationRequested();
                 if(cache!=null)
                 {
                     Render(cache);
                     if(cache.Expires>DateTimeOffset.UtcNow)return;
                     summary.Text+="\n缓存过期，正在刷新…";
                 }
+                if(file!=Sync.Market)return;
                 var sync=new Sync(_=>{},timeout.Token);
                 var data=await Task.Run(()=>sync.DownloadHistory(region,selected.Id),timeout.Token);
+                timeout.Token.ThrowIfCancellationRequested();
                 Render(data);
                 if(path==Sync.Market)InvalidateDeals();
             }
-            catch(OperationCanceledException){summary.Text+="\n刷新已取消或超时。";}
-            catch(Exception ex){summary.Text+="\n历史成交刷新失败，保留原缓存。"+ex.Message;}
-        };
-        win.ShowDialog();
+            catch(OperationCanceledException){if(pending==timeout)summary.Text+="\n刷新已取消或超时。";}
+            catch(Exception ex){if(pending==timeout)summary.Text+="\n历史成交刷新失败，保留原缓存。"+ex.Message;}
+            finally{if(pending==timeout)pending=null;}
+        }
+        win.Loaded+=async (_,_)=>await LoadHub();
+        hubPicker.SelectionChanged+=async (_,_)=>await LoadHub();
+        return win;
     }
 }

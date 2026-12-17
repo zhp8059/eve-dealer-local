@@ -753,6 +753,22 @@ internal static class Checks
                         var stamp=DateTime.UtcNow.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
                         using var sampleHistory=System.Text.Json.JsonDocument.Parse($"[{{\"date\":\"{stamp}\",\"average\":5,\"volume\":150}}]");
                         svc.SaveHistory(file,3,34,sampleHistory.RootElement,null);
+                        svc.SaveHistory(file,10000002,34,sampleHistory.RootElement,null);
+                        var historyWin=w.HistoryWindow(item,file);
+                        historyWin.Opacity=0;
+                        historyWin.ShowInTaskbar=false;
+                        historyWin.Height=460;
+                        historyWin.Show();
+                        var historyPanel=(System.Windows.Controls.DockPanel)historyWin.Content;
+                        var hubPicker=(System.Windows.Controls.ComboBox)historyPanel.Children[0];
+                        var historyTable=(System.Windows.Controls.DataGrid)historyPanel.Children[2];
+                        hubPicker.SelectedItem="赫克";
+                        hubPicker.SelectedItem="吉他";
+                        for(int wait=0;wait<100 && historyTable.Items.Count==0;wait++)await Task.Delay(20);
+                        historyWin.UpdateLayout();
+                        Require(hubPicker.Items.Count==5 && historyWin.Title.Contains("吉他") && historyTable.ActualHeight>80 &&
+                            historyTable.Items.Count==1 && historyTable.Items[0] is MarketDay {Volume:150},"region history switch");
+                        historyWin.Close();
                         var estimate=Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Single();
                         Require(estimate.Qty==3 && estimate.Net==10.5m && estimate.SellDays==6,"listing volume and fee");
                         Require(Data.Scan(file,[item],1,3,p,false,default).Deals.Count==0,"no instant bid");
