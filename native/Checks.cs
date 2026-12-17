@@ -286,6 +286,15 @@ internal static class Checks
                         svc.Save(file,4,now-1200,1,new(){
                             [4]=new(34,false,2,3,2),[5]=new(34,false,2,4,1),[6]=new(34,false,3,10,1),
                             [7]=new(34,true,1,8,1),[8]=new(35,false,1,100,1)});
+                        var estimateList=Appraisal.Calculate([item],"Tritanium 2\n三钛合金*\t3\t其他\n34×4",file,4,2,default);
+                        var material=estimateList.Rows.Single();
+                        Require(material.Qty==9 && material.Purchase==20 && material.Sale==null &&
+                            estimateList.Source.Contains("过期"),"depth appraisal");
+                        var invalidList=Appraisal.Calculate([item],"Unknown 4\n34 1,00\n34 0\n34 1,000",file,4,2,default);
+                        Require(invalidList.Rows.Count==4 && invalidList.Rows.Last().Qty==1000 &&
+                            Appraisal.Total(invalidList.Rows.Select(x=>x.Purchase))==null,"unresolved appraisal");
+                        var minQty=Appraisal.Calculate([item],"34 1",file,4,2,default).Rows.Single();
+                        Require(minQty.Purchase==2 && minQty.Sale==5,"quote sides");
                         var depth=Depth.Read(file,34,"A",4,"B",2);
                         Require(depth.Origin.Asks.Count==2 && depth.Origin.Asks[0]==new Level(2,7,7,2,1) &&
                             depth.Origin.Asks[1].Cumulative==17 && depth.Outbound==3 && depth.Return==null &&
@@ -380,6 +389,9 @@ internal static class Checks
                     w.UsePublicCache();
                     Require(w.ChooseLegacy()==args[1],"preserve legacy on public sync");
                     await w.LoadData(args[1]);
+                    var bulk=Appraisal.Calculate([item],"34 100",args[1],10000002,10000043,default).Rows.Single();
+                    Console.WriteLine($"bulk={bulk.Purchase}/{bulk.Sale}");
+                    Require(bulk.Purchase>0 && bulk.Sale>0,"snapshot appraisal");
                     var books=Depth.Read(args[1],34,"吉他",10000002,"艾玛",10000043);
                     Require(books.Origin.Ask>0 && books.Destination.Bid>0 &&
                         books.Origin.Asks.Last().Cumulative==books.Origin.Asks.Sum(l=>l.Quantity),"station depth");
