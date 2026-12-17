@@ -81,7 +81,7 @@ internal record LibraryEntry(int Id,string Name,int Me,int Te,int Runs,string So
 
     internal void Check(int count)
     {
-        if(Me is <0 or >10 || Te is <0 or >20 || Runs< -1)throw new ArgumentException("档案参数异常，请检查旧库。");
+        if(Me is <0 or >10 || Te is <0 or >20 || Runs< -1)throw new ArgumentException("ME 须为 0–10，TE 须为 0–20，流程须至少为 -1。");
         if(Runs>=0 && count>Runs)throw new ArgumentException($"档案剩余 {Runs} 流程，无法安排 {count} 流程。");
     }
 
@@ -357,7 +357,7 @@ public partial class Shell
         catch(Exception ex){MessageBox.Show(this,ex.Message,"无法打开配方库");}
     }
 
-    internal Window MaterialWindow(Window owner,string file,Holding? instance)
+    internal Window MaterialWindow(Window owner,string file,Holding? instance,string? libraryPath=null)
     {
         var panel=new DockPanel{Margin=new Thickness(16)};
         var win=new Window{Owner=owner,Title="工业材料计算 · "+(instance?.Name??"配方模拟"),
@@ -415,29 +415,50 @@ public partial class Shell
         inputs.Children.Add(compare);
         var library=new ComboBox{Width=250,Margin=new Thickness(4),VerticalAlignment=VerticalAlignment.Center,
             IsTextSearchEnabled=true};
-        if(instance==null && file!=Sync.StaticFile)
+        if(instance==null)
         {
+            libraryPath??=Path.Combine(Sync.Root,"blueprints.json");
+            var manage=new Button{Content="新增档案",Padding=new Thickness(6),IsEnabled=false};
+            inputs.Children.Add(manage);
             TextSearch.SetTextPath(library,"Name");
-            library.Items.Add("自由模拟 · 加载蓝图档案中");
+            library.Items.Add("正在加载蓝图档案");
             library.SelectedIndex=0;
             inputs.Children.Add(library);
+            List<LibraryEntry> legacy=[];
+            void Bind(List<LibraryEntry> local,int? selected)
+            {
+                library.SelectionChanged-=SelectEntry;
+                library.Items.Clear();
+                library.Items.Add($"自由模拟 · 本地 {local.Count} · 旧库 {legacy.Count}");
+                foreach(var entry in local.Concat(legacy))library.Items.Add(entry);
+                library.SelectedIndex=selected==null?0:local.FindIndex(x=>x.Id==selected)+1;
+                library.SelectionChanged+=SelectEntry;
+            }
             win.Loaded+=async (_,_)=>{
-                try
-                {
-                    var entries=await Task.Run(()=>LibraryEntry.Read(file));
-                    if(!win.IsVisible)return;
-                    library.Items.Clear();
-                    library.Items.Add($"自由模拟 · 旧库蓝图档案 {entries.Count} 条");
-                    foreach(var entry in entries)library.Items.Add(entry);
-                    library.SelectedIndex=0;
-                    library.SelectionChanged+=SelectEntry;
-                }
-                catch(Exception ex){library.Visibility=Visibility.Collapsed;result.Text="旧库档案读取失败 · "+ex.Message;}
+                List<LibraryEntry> local=[];
+                bool writable=false;
+                try{local=await Task.Run(()=>ManualLibrary.Read(libraryPath));writable=true;}
+                catch(Exception ex){result.Text="本地档案读取失败，已禁止覆盖 · "+ex.Message;}
+                if(file!=Sync.StaticFile)
+                    try{legacy=await Task.Run(()=>LibraryEntry.Read(file));}
+                    catch(Exception ex){result.Text="旧库档案读取失败 · "+ex.Message;}
+                if(win.IsVisible){Bind(local,null);manage.IsEnabled=writable;}
             };
-            void SelectEntry(object sender,SelectionChangedEventArgs args)
+            manage.Click+=(_,_)=>{
+                int.TryParse(id.Text,out int type);
+                int.TryParse(me.Text,out int efficiency);
+                var seed=library.SelectedItem as LibraryEntry??new LibraryEntry(type,"",efficiency,0,-1,"","");
+                LibraryEditor(win,libraryPath,file,seed,(local,selected)=>{
+                    Bind(local,selected);
+                    ApplyEntry();
+                }).ShowDialog();
+            };
+            void SelectEntry(object sender,SelectionChangedEventArgs args)=>ApplyEntry();
+            void ApplyEntry()
             {
                 Clear();
                 var entry=library.SelectedItem as LibraryEntry;
+                manage.Content=entry?.Source=="本地"?"编辑档案":entry==null?"新增档案":"另存本地";
                 id.IsReadOnly=me.IsReadOnly=entry!=null;
                 library.ToolTip=entry?.ToString()??"选择旧版手工或导入档案，仅供模拟";
                 if(entry==null)return;

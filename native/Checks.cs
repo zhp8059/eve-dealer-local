@@ -408,7 +408,24 @@ internal static class Checks
                         bool exceeded=false;
                         try{manual.Check(3);}catch(ArgumentException){exceeded=true;}
                         Require(exceeded,"manual runs guard");
-                        var simulation=w.MaterialWindow(w,file,null);
+                        string localPath=file+".manual.json";
+                        try
+                        {
+                            var seed=manual with {Source="本地"};
+                            var savedEntry=ManualLibrary.Change(localPath,file,null,seed).Single();
+                            Require(savedEntry.Name=="蓝图" && ManualLibrary.Read(localPath).Single()==savedEntry,"save manual blueprint");
+                            bool duplicate=false;
+                            try{ManualLibrary.Change(localPath,file,null,seed);}catch(InvalidOperationException){duplicate=true;}
+                            Require(duplicate,"manual duplicate guard");
+                            var revised=ManualLibrary.Change(localPath,file,savedEntry,savedEntry with {Me=4}).Single();
+                            Require(revised.Me==4 && LibraryEntry.Read(file).Single(x=>x.Id==2).Me==8,"manual edit isolated");
+                            Require(ManualLibrary.Change(localPath,file,revised,null).Count==0,"manual delete");
+                            System.IO.File.WriteAllText(localPath,"bad");
+                            try{ManualLibrary.Change(localPath,file,null,seed);}catch(System.Text.Json.JsonException){}
+                            Require(System.IO.File.ReadAllText(localPath)=="bad","manual corruption guard");
+                        }
+                        finally{System.IO.File.Delete(localPath);}
+                        var simulation=w.MaterialWindow(w,file,null,localPath);
                         simulation.Opacity=0;
                         simulation.ShowInTaskbar=false;
                         simulation.Show();
@@ -420,6 +437,20 @@ internal static class Checks
                         Require(typeField.IsReadOnly && typeField.Text=="2" && ((System.Windows.Controls.TextBox)controlsLibrary.Children[5]).Text=="8","load manual blueprint");
                         picker.SelectedIndex=0;
                         Require(!typeField.IsReadOnly,"return to free simulation");
+                        try
+                        {
+                            bool refreshed=false;
+                            var editor=w.LibraryEditor(simulation,localPath,file,manual,(rows,selected)=>refreshed=rows.Single().Id==selected);
+                            editor.ShowInTaskbar=false;
+                            editor.Opacity=0;
+                            editor.Show();
+                            var form=(System.Windows.Controls.StackPanel)((System.Windows.Controls.ScrollViewer)editor.Content).Content;
+                            var buttons=(System.Windows.Controls.WrapPanel)form.Children[^2];
+                            ((System.Windows.Controls.Button)buttons.Children[0]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                            for(int wait=0;editor.IsVisible && wait<200;wait++)await Task.Delay(20);
+                            Require(refreshed && !editor.IsVisible && ManualLibrary.Read(localPath).Single().Source=="本地","manual editor save");
+                        }
+                        finally{System.IO.File.Delete(localPath);}
                         simulation.Close();
                         var testWindow=w.ScheduleWindow(w,file,[corp,available with {Id=82,Type=12,Me=0}]);
                         testWindow.ShowInTaskbar=false;
