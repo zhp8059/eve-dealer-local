@@ -92,9 +92,22 @@ internal class Operations
         return matches[0].Key;
     }
 
-    internal List<Hop> Route(string origin,string destination,bool preferHigh=false)
+    internal HashSet<int> Avoided(string text)
+    {
+        HashSet<int> ids=[];
+        foreach(var value in text.Split(new[]{',','，','、',';','；','\r','\n'},StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries))
+        {
+            try{ids.Add(Find(value));}
+            catch(ArgumentException){throw new ArgumentException($"无法识别避让星系「{value}」，请核对全名或使用星系 ID。");}
+        }
+        return ids;
+    }
+
+    internal List<Hop> Route(string origin,string destination,bool preferHigh=false,HashSet<int>? avoid=null)
     {
         int a=Find(origin),b=Find(destination);
+        if(avoid!=null && (avoid.Contains(a)||avoid.Contains(b)))
+            throw new ArgumentException("避让列表包含起点或终点，请先移除。");
         Dictionary<int,int> previous=new(){{a,a}};
         Dictionary<int,(int Risk,int Jumps)> best=new(){{a,(0,0)}};
         PriorityQueue<int,(int Risk,int Jumps,int Sequence)> queue=new();
@@ -113,7 +126,7 @@ internal class Operations
             if(gates.TryGetValue(current,out var links))
                 foreach(var id in links)
                 {
-                    if(!systems.TryGetValue(id,out var system))continue;
+                    if(avoid?.Contains(id)==true || !systems.TryGetValue(id,out var system))continue;
                     int risk=rank.Risk+(preferHigh&&!Hop.High(system.Security)?1:0);
                     var next=(risk,rank.Jumps+1);
                     if(best.TryGetValue(id,out var known)&&known.CompareTo(next)<=0)continue;
@@ -168,6 +181,13 @@ public partial class Shell
         var from=Field("起点","吉他");
         var to=Field("终点","艾玛");
         var cost=Field("每跳 ISK","0");
+        var avoid=Field("避让（逗号分隔）","");
+        avoid.Width=185;
+        avoid.ToolTip="输入星系全名或 ID，支持中英文逗号、顿号和分号。";
+        var skip=new Button{Content="避让选中",IsEnabled=false,Padding=new Thickness(6)};
+        var reset=new Button{Content="清空避让",Padding=new Thickness(6)};
+        route.Children.Add(skip);
+        route.Children.Add(reset);
         var strategy=new ComboBox{ItemsSource=new[]{"最少跳数","高安优先"},SelectedIndex=0,Width=118,Height=34,
             ToolTip="优先减少非高安及未知星系，再比较跳数。高安按安全等级原值 0.45 至 1 估算。"};
         route.Children.Add(strategy);
@@ -219,13 +239,15 @@ public partial class Shell
             {
                 if(!decimal.TryParse(cost.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal fee))
                     throw new ArgumentException("请输入非负每跳费用");
-                var shortest=data.Route(from.Text,to.Text);
+                var excluded=data.Avoided(avoid.Text);
+                var shortest=data.Route(from.Text,to.Text,false,excluded);
                 bool preferHigh=strategy.SelectedIndex==1;
-                var hops=preferHigh?data.Route(from.Text,to.Text,true):shortest;
+                var hops=preferHigh?data.Route(from.Text,to.Text,true,excluded):shortest;
                 string comparison=preferHigh?$" · 较最短多 {hops.Count-shortest.Count} 跳":"";
                 int Count(string zone)=>hops.Count(h=>h.Zone==zone);
                 int jumps=hops.Count-1;
-                note.Text=hops.Count==0?"未找到可用星门路径，请检查 SDE 数据。":
+                if(excluded.Count>0)comparison+=$" · 避让 {excluded.Count} 个星系";
+                note.Text=hops.Count==0?(excluded.Count>0?"避让后无可用星门路径，请调整避让列表。":"未找到可用星门路径，请检查 SDE 数据。"):
                     $"{jumps} 跳{comparison} · 单程 {fee*jumps:N2} ISK · 含起终点：低安 {Count("低安")}，零安 {Count("零安")}，未知 {Count("未知")}。仅静态安等，不保证安全。";
                 grid.ItemsSource=hops;
             }
@@ -237,7 +259,18 @@ public partial class Shell
             to.Text=b.SystemId.ToString();
             run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
-        foreach(var box in new[]{from,to,cost})box.TextChanged+=(_,_)=>{grid.ItemsSource=null;note.Text="参数已变更，请重新计算。";};
+        grid.SelectionChanged+=(_,_)=>skip.IsEnabled=grid.SelectedItems.OfType<Hop>().Any(h=>h.Step>0 && h.Step<grid.Items.Count-1);
+        skip.Click+=(_,_)=>{
+            var ids=grid.SelectedItems.OfType<Hop>().Where(h=>h.Step>0 && h.Step<grid.Items.Count-1).Select(h=>h.Id).ToArray();
+            if(ids.Length==0)return;
+            avoid.Text=(string.IsNullOrWhiteSpace(avoid.Text)?"":avoid.Text+", ")+string.Join(", ",ids);
+            run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        reset.Click+=(_,_)=>{
+            avoid.Clear();
+            run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        foreach(var box in new[]{from,to,cost,avoid})box.TextChanged+=(_,_)=>{grid.ItemsSource=null;note.Text="参数已变更，请重新计算。";};
         strategy.SelectionChanged+=(_,_)=>Display();
         tab.SelectionChanged+=(_,_)=>Display();
         corp.SelectionChanged+=(_,_)=>Display();

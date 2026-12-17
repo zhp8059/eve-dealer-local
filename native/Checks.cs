@@ -156,6 +156,10 @@ internal static class Checks
                         var direct=routes.Route("Jita","Amarr");
                         var safer=routes.Route("Jita","Amarr",true);
                         Require(safer.Count>=direct.Count && safer.Count(h=>!Hop.High(h.Security))<=direct.Count(h=>!Hop.High(h.Security)),"real high preference");
+                        var blockedHop=direct.Skip(1).SkipLast(1).First(h=>!Hop.High(h.Security));
+                        var detour=routes.Route("Jita","Amarr",false,[blockedHop.Id]);
+                        Require(detour.Count>0 && detour.All(h=>h.Id!=blockedHop.Id),"real detour");
+                        Console.WriteLine($"avoid={blockedHop.Id} detour={detour.Count-1}");
                         Console.WriteLine($"high jumps={safer.Count-1} nonhigh={safer.Count(h=>!Hop.High(h.Security))} shortest nonhigh={direct.Count(h=>!Hop.High(h.Security))}");
                         Console.WriteLine($"offline jumps={direct.Count-1}");
                         Require(direct.Count>1,"offline gates");
@@ -286,6 +290,16 @@ internal static class Checks
                         Require(ops.Route("9","12").Count==3 && ops.Route("9","12",true).Select(h=>h.Id).SequenceEqual(new[]{9,11,13,12}) &&
                             ops.Route("9","14",true).Last().Zone=="未知" && ops.Route("12","15",true).Last().Zone=="零安" &&
                             ops.Route("9","9",true).Count==1 && !Hop.High(0.4499),"high preference and unavoidable risk");
+                        var avoid=ops.Avoided("中转，Via,10；Missing");
+                        Require(avoid.Count==2 && ops.Route("9","12",false,avoid).Count==4 &&
+                            ops.Route("9","12",true,ops.Avoided("13")).Count==3 &&
+                            ops.Route("9","12",true,ops.Avoided("10、13、14")).Count==0,"avoid both modes");
+                        bool endpoint=false,unknown=false;
+                        try{ops.Route("9","12",false,ops.Avoided("Jita"));}
+                        catch(ArgumentException){endpoint=true;}
+                        try{ops.Avoided("not-a-system");}
+                        catch(ArgumentException){unknown=true;}
+                        Require(endpoint && unknown,"invalid avoidance");
                         Require(ops.Route("Jita","11").Count==2 && ops.Route("11","9").Count==0 && ops.Route("吉他","9").Count==1,"directed gates");
                         finance=Finance.Read(file);
                         Require(finance.Wallets.Count==2 && finance.Wallets[0].Cash==0 && finance.Wallets[1].Cash==null,"missing wallet");
@@ -506,6 +520,13 @@ internal static class Checks
                     Require(grid.Items.Count==0,"clear stale route");
                     ((System.Windows.Controls.Button)routeBar.Children[^1]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     Require(grid.Items.Count==2,"high preference window");
+                    ((System.Windows.Controls.TextBox)routeBar.Children[3]).Text="12";
+                    ((System.Windows.Controls.Button)routeBar.Children[^1]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    grid.SelectedIndex=1;
+                    ((System.Windows.Controls.Button)routeBar.Children[^4]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(grid.Items.Count==3 && grid.Items.Cast<Hop>().All(h=>h.Id!=11),"avoid selected");
+                    ((System.Windows.Controls.Button)routeBar.Children[^3]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(grid.Items.Count==4,"reset avoidance");
                     report.Close();
                 }
                 if(finance!=null)
