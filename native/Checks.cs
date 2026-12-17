@@ -152,7 +152,11 @@ internal static class Checks
                             Require(partial.Refined==null,"missing mineral depth");
                         }
                         finally{System.IO.File.Delete(book);}
-                        var direct=Operations.Read(target,true).Route("Jita","Amarr");
+                        var routes=Operations.Read(target,true);
+                        var direct=routes.Route("Jita","Amarr");
+                        var safer=routes.Route("Jita","Amarr",true);
+                        Require(safer.Count>=direct.Count && safer.Count(h=>!Hop.High(h.Security))<=direct.Count(h=>!Hop.High(h.Security)),"real high preference");
+                        Console.WriteLine($"high jumps={safer.Count-1} nonhigh={safer.Count(h=>!Hop.High(h.Security))} shortest nonhigh={direct.Count(h=>!Hop.High(h.Security))}");
                         Console.WriteLine($"offline jumps={direct.Count-1}");
                         Require(direct.Count>1,"offline gates");
                         using var cancel=new CancellationTokenSource();
@@ -246,7 +250,8 @@ internal static class Checks
                                 CREATE TABLE solar_systems(system_id,name,name_en,security_status);
                                 INSERT INTO solar_systems VALUES(9,'吉他','Jita',0.9),(10,'中转','Via',0.1),(11,'艾玛','Amarr',1);
                                 CREATE TABLE gates(origin,dest);
-                                INSERT INTO gates VALUES(9,10),(10,9),(10,11),(9,11);
+                                INSERT INTO solar_systems VALUES(12,'终站','Finish',0.8),(13,'边界','Border',0.45),(14,'未知','Missing',NULL),(15,'零安','Nullsec',0);
+                                INSERT INTO gates VALUES(9,10),(10,9),(10,11),(9,11),(10,12),(11,13),(13,12),(9,14),(14,12),(12,15);
                                 CREATE TABLE stations(station_id,name,solar_system_id);
                                 INSERT INTO stations VALUES(6,'四号站',9);
                                 CREATE TABLE structures(structure_id,name,solar_system_id);
@@ -278,6 +283,9 @@ internal static class Checks
                         var nowUtc=DateTimeOffset.UtcNow;
                         Require(Building.Warning(nowUtc,nowUtc)=="已到期" && Building.Warning(nowUtc.AddDays(1),nowUtc)=="24 小时内" &&
                             Building.Warning(nowUtc.AddDays(3),nowUtc)=="3 天内" && Building.Warning(nowUtc.AddDays(7),nowUtc)=="7 天内","fuel thresholds");
+                        Require(ops.Route("9","12").Count==3 && ops.Route("9","12",true).Select(h=>h.Id).SequenceEqual(new[]{9,11,13,12}) &&
+                            ops.Route("9","14",true).Last().Zone=="未知" && ops.Route("12","15",true).Last().Zone=="零安" &&
+                            ops.Route("9","9",true).Count==1 && !Hop.High(0.4499),"high preference and unavoidable risk");
                         Require(ops.Route("Jita","11").Count==2 && ops.Route("11","9").Count==0 && ops.Route("吉他","9").Count==1,"directed gates");
                         finance=Finance.Read(file);
                         Require(finance.Wallets.Count==2 && finance.Wallets[0].Cash==0 && finance.Wallets[1].Cash==null,"missing wallet");
@@ -493,6 +501,11 @@ internal static class Checks
                     grid.SelectedIndex=0;
                     ((System.Windows.Controls.Button)bar.Children[3]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     Require(grid.Items.Count==2 && grid.Items[1] is Hop {Id:11},"supply route");
+                    var routeBar=(System.Windows.Controls.WrapPanel)bar.Children[2];
+                    ((System.Windows.Controls.ComboBox)routeBar.Children[^2]).SelectedIndex=1;
+                    Require(grid.Items.Count==0,"clear stale route");
+                    ((System.Windows.Controls.Button)routeBar.Children[^1]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(grid.Items.Count==2,"high preference window");
                     report.Close();
                 }
                 if(finance!=null)

@@ -19,7 +19,14 @@ internal record Building(long Corp,long Id,string Name,string SystemName,int Sys
         null=>"未知",<=0=>"已到期",<=1=>"24 小时内",<=3=>"3 天内",<=7=>"7 天内",_=>"超过 7 天"
     };
 }
-internal record Hop(int Step,int Id,string Name,double? Security);
+internal record Hop(int Step,int Id,string Name,double? Security)
+{
+    internal static bool High(double? value)=>value is >=0.45 and <=1;
+    public string Zone=>High(Security)?"高安":Security switch
+    {
+        >0 and <0.45=>"低安", >=-1 and <=0=>"零安", _=>"未知"
+    };
+}
 
 internal class Operations
 {
@@ -85,14 +92,17 @@ internal class Operations
         return matches[0].Key;
     }
 
-    internal List<Hop> Route(string origin,string destination)
+    internal List<Hop> Route(string origin,string destination,bool preferHigh=false)
     {
         int a=Find(origin),b=Find(destination);
         Dictionary<int,int> previous=new(){{a,a}};
-        Queue<int> queue=new();
-        queue.Enqueue(a);
-        while(queue.TryDequeue(out int current))
+        Dictionary<int,(int Risk,int Jumps)> best=new(){{a,(0,0)}};
+        PriorityQueue<int,(int Risk,int Jumps,int Sequence)> queue=new();
+        int sequence=0;
+        queue.Enqueue(a,(0,0,sequence++));
+        while(queue.TryDequeue(out int current,out var rank))
         {
+            if(best[current]!=(rank.Risk,rank.Jumps))continue;
             if(current==b)
             {
                 Stack<int> path=new();
@@ -102,7 +112,15 @@ internal class Operations
             }
             if(gates.TryGetValue(current,out var links))
                 foreach(var id in links)
-                    if(systems.ContainsKey(id)&&previous.TryAdd(id,current))queue.Enqueue(id);
+                {
+                    if(!systems.TryGetValue(id,out var system))continue;
+                    int risk=rank.Risk+(preferHigh&&!Hop.High(system.Security)?1:0);
+                    var next=(risk,rank.Jumps+1);
+                    if(best.TryGetValue(id,out var known)&&known.CompareTo(next)<=0)continue;
+                    best[id]=next;
+                    previous[id]=current;
+                    queue.Enqueue(id,(risk,rank.Jumps+1,sequence++));
+                }
         }
         return [];
     }
@@ -150,7 +168,10 @@ public partial class Shell
         var from=Field("起点","吉他");
         var to=Field("终点","艾玛");
         var cost=Field("每跳 ISK","0");
-        var run=new Button{Content="计算最短路线",Padding=new Thickness(8),Margin=new Thickness(8,0,0,0)};
+        var strategy=new ComboBox{ItemsSource=new[]{"最少跳数","高安优先"},SelectedIndex=0,Width=118,Height=34,
+            ToolTip="优先减少非高安及未知星系，再比较跳数。高安按安全等级原值 0.45 至 1 估算。"};
+        route.Children.Add(strategy);
+        var run=new Button{Content="计算路线",Padding=new Thickness(8),Margin=new Thickness(8,0,0,0)};
         route.Children.Add(run);
         var supply=new Button{Content="前往选中建筑",Padding=new Thickness(8)};
         bar.Children.Add(supply);
@@ -188,8 +209,8 @@ public partial class Shell
             }
             else
             {
-                Col("跳数","Step");Col("星系","Name",220);Col("星系 ID","Id");Col("安全等级原值","Security",195);
-                note.Text="输入星系中英文全名或 ID。仅计算最少跳数，不评估运输风险。";
+                Col("跳数","Step");Col("星系","Name",220);Col("星系 ID","Id");Col("区域","Zone",88);Col("安全等级原值","Security",195);
+                note.Text="输入星系中英文全名或 ID。高安优先按原值 0.45 至 1 估算，未知星系按非高安处理。";
             }
         }
         run.Click+=(_,_)=>{
@@ -198,10 +219,14 @@ public partial class Shell
             {
                 if(!decimal.TryParse(cost.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal fee))
                     throw new ArgumentException("请输入非负每跳费用");
-                var hops=data.Route(from.Text,to.Text);
+                var shortest=data.Route(from.Text,to.Text);
+                bool preferHigh=strategy.SelectedIndex==1;
+                var hops=preferHigh?data.Route(from.Text,to.Text,true):shortest;
+                string comparison=preferHigh?$" · 较最短多 {hops.Count-shortest.Count} 跳":"";
+                int Count(string zone)=>hops.Count(h=>h.Zone==zone);
                 int jumps=hops.Count-1;
                 note.Text=hops.Count==0?"未找到可用星门路径，请检查 SDE 数据。":
-                    $"{jumps} 跳 · 单程 {fee*jumps:N2} ISK · 仅按最少跳数计算，未考虑安全风险。";
+                    $"{jumps} 跳{comparison} · 单程 {fee*jumps:N2} ISK · 含起终点：低安 {Count("低安")}，零安 {Count("零安")}，未知 {Count("未知")}。仅静态安等，不保证安全。";
                 grid.ItemsSource=hops;
             }
             catch(Exception ex){note.Text=ex.Message;}
@@ -213,6 +238,7 @@ public partial class Shell
             run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         foreach(var box in new[]{from,to,cost})box.TextChanged+=(_,_)=>{grid.ItemsSource=null;note.Text="参数已变更，请重新计算。";};
+        strategy.SelectionChanged+=(_,_)=>Display();
         tab.SelectionChanged+=(_,_)=>Display();
         corp.SelectionChanged+=(_,_)=>Display();
         if(data.Corps.Count==0)tab.SelectedIndex=2;
