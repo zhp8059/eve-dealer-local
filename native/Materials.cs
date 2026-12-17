@@ -7,7 +7,21 @@ using System.Windows.Data;
 
 namespace Dealer;
 
-internal record Transfer(string Owner,string Name,int Type,string From,long Destination,long Quantity);
+internal record Transfer(string Owner,string Name,int Type,string From,long Destination,long Quantity)
+{
+    internal static string Checklist(IEnumerable<Transfer> rows)
+    {
+        var lines=new List<string>();
+        foreach(var route in rows.GroupBy(x=>(x.Owner,x.From,x.Destination)))
+        {
+            if(lines.Count>0)lines.Add("");
+            lines.Add($"{route.Key.Owner} · {route.Key.From} → #{route.Key.Destination}");
+            foreach(var item in route.OrderBy(x=>x.Name).ThenBy(x=>x.Type))
+                lines.Add($"{item.Name} × {item.Quantity}  [类型 {item.Type}]");
+        }
+        return string.Join(Environment.NewLine,lines);
+    }
+}
 
 internal record Material(int Id,string Name,long Base,long Needed,decimal? Reference,long Stock=0)
 {

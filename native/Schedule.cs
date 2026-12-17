@@ -285,6 +285,7 @@ public partial class Shell
             output.ItemsSource=cart.ItemsSource=routes.ItemsSource=null;
             routes.Visibility=Visibility.Collapsed;
             toggle.Content="查看调拨";
+            copy.Content="复制多买";
             toggle.IsEnabled=false;
             copy.IsEnabled=false;
             status.Text="修改后请重新计算";
@@ -307,9 +308,21 @@ public partial class Shell
             routes.Visibility=show?Visibility.Visible:Visibility.Collapsed;
             cart.Visibility=show?Visibility.Collapsed:Visibility.Visible;
             toggle.Content=show?"返回采购":"查看调拨";
+            copy.IsEnabled=show || cart.Items.Cast<Material>().Any(m=>m.Buy>0);
+            copy.Content=show?"复制全部调拨":"复制多买";
+            routes.UnselectAll();
         };
         factor.TextChanged+=(_,_)=>Clear();
-        copy.Click+=(_,_)=>CopyShopping(cart,status);
+        routes.SelectionChanged+=(_,_)=>{
+            if(routes.Visibility==Visibility.Visible)
+                copy.Content=routes.SelectedItems.Count>0?$"复制选中调拨（{routes.SelectedItems.Count}）":"复制全部调拨";
+        };
+        copy.Click+=(_,_)=>{
+            if(routes.Visibility!=Visibility.Visible){CopyShopping(cart,status);return;}
+            var selectedMoves=routes.SelectedItems.Count>0?routes.SelectedItems.Cast<Transfer>():routes.Items.Cast<Transfer>();
+            try{Clipboard.SetText(Transfer.Checklist(selectedMoves));}
+            catch(System.Runtime.InteropServices.ExternalException){status.Text="剪贴板正忙，请稍后重试。";}
+        };
         button.Click+=async (_,_)=>await Calculate(false);
         shopping.Click+=async (_,_)=>await Calculate(true);
         async Task Calculate(bool procure)

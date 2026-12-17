@@ -375,6 +375,12 @@ internal static class Checks
                         Require(moved.Planned==8 && moved.Incoming==1 && moved.Buy==1 && moved.Purchase==10 &&
                             moves.Single(m=>m.Type==1).Destination==6 && moves.All(m=>m.Owner.Contains("char:2") && m.From.EndsWith("#77")),
                             "transfer after planned supply and scope isolation");
+                        var checklist=Transfer.Checklist(moves);
+                        Require(checklist.Split("→ #6").Length==2 && checklist.Contains("[类型 1]") &&
+                            checklist.Contains("[类型 4]") && checklist.Contains("[类型 5]"),"group same transfer route");
+                        var oneMove=moves.First();
+                        Require(Transfer.Checklist([oneMove,oneMove with {Owner="其他角色"}]).Split("→ #6").Length==3 &&
+                            Transfer.Checklist([oneMove]).Split("[类型").Length==2,"split owners and selected transfers");
                         moves.Clear();
                         var local=Materials.Shopping(file,shared,1,true,true,77,moves);
                         Require(moves.Count==0 && local.All(m=>m.Incoming==0),"exclude local and foreign stock");
