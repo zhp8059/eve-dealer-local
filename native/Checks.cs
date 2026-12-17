@@ -294,7 +294,12 @@ internal static class Checks
                             using var setup=live.CreateCommand();
                             setup.CommandText="PRAGMA journal_mode=WAL; CREATE TABLE types(type_id);CREATE TABLE groups(group_id);INSERT INTO types VALUES(34);";
                             setup.ExecuteNonQuery();
+                            var before=Backup.Inspect(file);
+                            setup.CommandText="CREATE TABLE scratch(payload); INSERT INTO scratch VALUES(zeroblob(1048576)); DROP TABLE scratch;";
+                            setup.ExecuteNonQuery();
                             var info=Backup.Inspect(file);
+                            Require(before.Bytes>0 && info.FreeBytes>=1048576 && info.Bytes>info.FreeBytes &&
+                                info.ToString().Contains("可复用空闲页"),"WAL snapshot free pages");
                             Require(Backup.Copy(file,backup,info.Kind).Characters==2,"online backup");
                             setup.CommandText="INSERT INTO types VALUES(35)";
                             setup.ExecuteNonQuery();

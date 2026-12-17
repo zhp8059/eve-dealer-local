@@ -6,9 +6,10 @@ using System.Windows.Controls;
 
 namespace Dealer;
 
-internal record DatabaseInfo(string Kind,long Types,long Orders,long Characters)
+internal record DatabaseInfo(string Kind,long Types,long Orders,long Characters,long Bytes,long FreeBytes)
 {
-    public override string ToString()=>$"{Kind}   ·   物品 {Types:N0}   ·   订单 {Orders:N0}   ·   角色 {Characters:N0}";
+    public override string ToString()=>$"{Kind}   ·   物品 {Types:N0}   ·   订单 {Orders:N0}   ·   角色 {Characters:N0}"+
+        $"\n逻辑容量 {Bytes/1048576d:N2} MiB   ·   已分配使用 {(Bytes-FreeBytes)/1048576d:N2} MiB   ·   可复用空闲页 {FreeBytes/1048576d:N2} MiB（{(double)FreeBytes/Bytes:P1}）";
 }
 
 internal static class Backup
@@ -35,7 +36,14 @@ internal static class Backup
         else if(tables.IsSupersetOf(["catalog","types","activity_materials","solar_systems","gates"]))kind="独立 SDE 库";
         else if(tables.IsSupersetOf(["hub_orders","hub_sync","market_history"]))kind="公开行情库";
         else throw new InvalidDataException("未识别的 EVE 数据库结构。");
-        return new(kind,Count("types","type_id"),Count("hub_orders","order_id"),Count("characters","character_id"));
+        long ReadSize(string pragma)
+        {
+            cmd.CommandText=pragma;
+            return (long)cmd.ExecuteScalar()!;
+        }
+        long page=ReadSize("PRAGMA page_size");
+        return new(kind,Count("types","type_id"),Count("hub_orders","order_id"),Count("characters","character_id"),
+            page*ReadSize("PRAGMA page_count"),page*ReadSize("PRAGMA freelist_count"));
     }
 
     internal static DatabaseInfo Copy(string source,string destination,string expectedKind)
@@ -79,7 +87,7 @@ public partial class Shell
             panel.Children.Add(label);
             return label;
         }
-        Label("选择一个 SQLite 库进行完整性检查。备份和恢复均生成新文件，保留原库。");
+        Label("选择一个 SQLite 库进行完整性检查。备份和恢复均生成新文件，保留原库。容量按数据库快照统计，不含额外日志文件。空闲页可由 SQLite 复用，不等于磁盘剩余空间。");
         Label("旧版库副本可能包含私人财务、角色和登录信息。请保存在私人目录，切勿上传。此操作不包含外部密钥、配置、图标及 JSON 缓存。");
         var buttons=new WrapPanel();
         panel.Children.Add(buttons);
