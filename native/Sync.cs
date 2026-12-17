@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Dealer;
 
-internal sealed class Sync(Action<string> report, CancellationToken stop)
+internal sealed partial class Sync(Action<string> report, CancellationToken stop)
 {
     internal static readonly string Root = Path.Combine(AppContext.BaseDirectory,"data","csharp");
     internal static readonly string Market = Path.Combine(Root,"stations.db");
@@ -22,7 +22,7 @@ internal sealed class Sync(Action<string> report, CancellationToken stop)
         for(int attempt=0;;attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,url);
-            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.1 (+https://github.com/zhp8059/eve-dealer-local)");
+            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.2 (+https://github.com/zhp8059/eve-dealer-local)");
             if(url.StartsWith("https://esi.")) req.Headers.Add("X-Compatibility-Date","2026-08-18");
             var res = await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,stop);
             if(res.IsSuccessStatusCode) return res;
@@ -78,9 +78,16 @@ internal sealed class Sync(Action<string> report, CancellationToken stop)
             if(d.RootElement.GetProperty("_key").GetString()=="sde") build=d.RootElement.GetProperty("buildNumber").GetInt64();
         }
         if(build<=0) throw new InvalidDataException("SDE 版本未知");
-        string marker=Path.Combine(Root,"build.txt");
-        if(File.Exists(Catalog)&&File.Exists(marker)&&File.ReadAllText(marker)==build.ToString())
-            return Data.ReadCatalog(File.OpenRead(Catalog));
+        if(File.Exists(StaticFile))
+        {
+            try
+            {
+                var cached=ReadStatic(StaticFile,build);
+                if(cached.Length>=50000)return cached;
+            }
+            catch(Exception ex) when(ex is SqliteException or InvalidDataException or JsonException)
+            { report("静态缓存异常，重新下载"); }
+        }
         string tmp=Path.Combine(Root,Path.GetRandomFileName());
         try
         {
@@ -98,14 +105,7 @@ internal sealed class Sync(Action<string> report, CancellationToken stop)
                     if(output.Length-last>=1048576){last=output.Length;report($"下载 SDE  {last/1048576} MB");}
                 }
             }
-            report("解析 SDE 物品与分组");
-            var items=Parse(tmp);
-            using(var gzip=new GZipStream(File.Create(tmp),CompressionLevel.Fastest))
-                await JsonSerializer.SerializeAsync(gzip,items,cancellationToken:stop);
-            stop.ThrowIfCancellationRequested();
-            File.Move(tmp,Catalog,true);
-            File.WriteAllText(marker,build.ToString());
-            return items;
+            return Import(tmp,StaticFile,build);
         }
         finally { File.Delete(tmp); }
     }

@@ -58,7 +58,33 @@ internal static class Checks
                 if(args.Length>2)
                 {
                     var svc=new Sync(_=>{},CancellationToken.None);
-                    var types=svc.Parse(args[2]);
+                    string target=System.IO.Path.GetTempFileName();
+                    Item[] types;
+                    try
+                    {
+                        types=svc.Import(args[2],target);
+                        using var original=Data.Open(target);
+                        using var version=original.CreateCommand();
+                        version.CommandText="SELECT build FROM catalog";
+                        long build=(long)version.ExecuteScalar()!;
+                        original.Close();
+                        Require(build>0,"archive build");
+                        bool damaged=false;
+                        try{svc.Import(target,target);}
+                        catch(System.IO.InvalidDataException){damaged=true;}
+                        Require(damaged,"invalid archive");
+                        Require(Sync.ReadStatic(target,build).Length==types.Length && Sync.ReadStatic(target,build+1).Length==0,"static version");
+                        var batch=Materials.Read(target,681,2,10,1,false,null);
+                        Require(batch.Output==2 && batch.Rows.Any(m=>m.Id==38 && m.Needed==155 && m.Reference==null),"offline recipe");
+                        var direct=Operations.Read(target,true).Route("Jita","Amarr");
+                        Console.WriteLine($"offline jumps={direct.Count-1}");
+                        Require(direct.Count>1,"offline gates");
+                        using var cancel=new CancellationTokenSource();
+                        try{new Sync(s=>{if(s.Contains("星门"))cancel.Cancel();},cancel.Token).Import(args[2],target);}
+                        catch(OperationCanceledException){}
+                        Require(cancel.IsCancellationRequested && Sync.ReadStatic(target,build).Length==types.Length,"static rollback");
+                    }
+                    finally{System.IO.File.Delete(target);}
                     Require(types.Any(i=>i.Id==34 && i.Name.Contains("三钛")),"SDE");
                     Console.WriteLine($"types={types.Length}");
                     string file=System.IO.Path.GetTempFileName();

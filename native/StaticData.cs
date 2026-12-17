@@ -1,0 +1,145 @@
+using Microsoft.Data.Sqlite;
+using System.IO;
+using System.IO.Compression;
+using System.Text.Json;
+
+namespace Dealer;
+
+internal sealed partial class Sync
+{
+    internal static string StaticFile=>Path.Combine(Root,"sde.db");
+
+    internal static Item[] ReadStatic(string file,long? expected=null)
+    {
+        using var db=Data.Open(file);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT build,items FROM catalog";
+        using var r=cmd.ExecuteReader();
+        if(!r.Read() || expected.HasValue && r.GetInt64(0)!=expected.Value)return [];
+        return Data.ReadCatalog(new MemoryStream((byte[])r[1]));
+    }
+
+    internal Item[] Import(string file,string target,long build=0)
+    {
+        stop.ThrowIfCancellationRequested();
+        using(var zip=ZipFile.OpenRead(file))
+        {
+            using var meta=new StreamReader(zip.GetEntry("_sde.jsonl")?.Open()??throw new InvalidDataException("缺少 SDE 版本信息"));
+            using var version=JsonDocument.Parse(meta.ReadLine()??"{}");
+            long actual=version.RootElement.GetProperty("buildNumber").GetInt64();
+            if(actual<=0 || build!=0 && actual!=build)throw new InvalidDataException("SDE 版本与下载清单不符，请稍后重试");
+            build=actual;
+        }
+        report("解析 SDE 物品与分组");
+        var items=Parse(file);
+        string temp=target+"."+Path.GetRandomFileName();
+        try
+        {
+            WriteStatic(file,temp,build,items);
+            stop.ThrowIfCancellationRequested();
+            if(ReadStatic(temp,build).Length!=items.Length)throw new InvalidDataException("物品回读失败");
+            stop.ThrowIfCancellationRequested();
+            File.Move(temp,target,true);
+            return items;
+        }
+        finally {File.Delete(temp);}
+    }
+
+    void WriteStatic(string file,string temp,long build,Item[] items)
+    {
+        using var archive=ZipFile.OpenRead(file);
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=temp,Pooling=false}.ToString());
+        db.Open();
+        using var tx=db.BeginTransaction();
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="""
+            CREATE TABLE catalog(build INTEGER,items BLOB);
+            CREATE TABLE types(type_id INTEGER PRIMARY KEY,name TEXT,name_en TEXT);
+            CREATE TABLE prices(type_id INTEGER PRIMARY KEY,average_price REAL);
+            CREATE TABLE blueprint_activities(blueprint_type_id INTEGER,activity TEXT,time INTEGER,PRIMARY KEY(blueprint_type_id,activity));
+            CREATE TABLE activity_materials(blueprint_type_id INTEGER,activity TEXT,material_type_id INTEGER,quantity INTEGER,PRIMARY KEY(blueprint_type_id,activity,material_type_id));
+            CREATE TABLE activity_products(blueprint_type_id INTEGER,activity TEXT,product_type_id INTEGER,quantity INTEGER,probability REAL,PRIMARY KEY(blueprint_type_id,activity,product_type_id));
+            CREATE TABLE activity_skills(blueprint_type_id INTEGER,activity TEXT,skill_type_id INTEGER,level INTEGER,PRIMARY KEY(blueprint_type_id,activity,skill_type_id));
+            CREATE TABLE solar_systems(system_id INTEGER PRIMARY KEY,name TEXT,name_en TEXT,security_status REAL);
+            CREATE TABLE gates(origin INTEGER,dest INTEGER,PRIMARY KEY(origin,dest));
+            """;
+        cmd.ExecuteNonQuery();
+        using var buffer=new MemoryStream();
+        using(var gz=new GZipStream(buffer,CompressionLevel.Fastest,true)) JsonSerializer.Serialize(gz,items);
+        cmd.CommandText="INSERT INTO catalog VALUES($build,$blob)";
+        cmd.Parameters.AddWithValue("$build",build);
+        cmd.Parameters.AddWithValue("$blob",buffer.ToArray());
+        cmd.ExecuteNonQuery();
+
+        SqliteCommand Insert(string table,int count)
+        {
+            var q=db.CreateCommand();
+            q.Transaction=tx;
+            for(int i=0;i<count;i++)q.Parameters.AddWithValue("$p"+i,0);
+            q.CommandText=$"INSERT INTO {table} VALUES("+string.Join(",",Enumerable.Range(0,count).Select(i=>"$p"+i))+")";
+            if(table=="activity_skills")q.CommandText+=" ON CONFLICT(blueprint_type_id,activity,skill_type_id) DO UPDATE SET level=max(level,excluded.level)";
+            q.Prepare();
+            return q;
+        }
+        static void Add(SqliteCommand q,params object?[] values)
+        {
+            for(int i=0;i<values.Length;i++)q.Parameters[i].Value=values[i]??DBNull.Value;
+            q.ExecuteNonQuery();
+        }
+        void Read(string name,Action<JsonElement> consume)
+        {
+            using var input=new StreamReader(archive.GetEntry(name)?.Open()??throw new InvalidDataException("缺少 "+name));
+            while(input.ReadLine() is string line)
+            {
+                stop.ThrowIfCancellationRequested();
+                using var d=JsonDocument.Parse(line);
+                consume(d.RootElement);
+            }
+        }
+        report("写入物品名称");
+        using var type=Insert("types",3);
+        foreach(var item in items){stop.ThrowIfCancellationRequested();Add(type,item.Id,item.Name,item.English);}
+        report("导入工业配方、工时与技能");
+        using var job=Insert("blueprint_activities",3);
+        using var mat=Insert("activity_materials",4);
+        using var output=Insert("activity_products",5);
+        using var skill=Insert("activity_skills",4);
+        Read("blueprints.jsonl",r=>{
+            int id=r.GetProperty("_key").GetInt32();
+            foreach(var a in r.GetProperty("activities").EnumerateObject())
+            {
+                Add(job,id,a.Name,a.Value.TryGetProperty("time",out var time)?time.GetInt64():0);
+                if(a.Value.TryGetProperty("materials",out var m))
+                    foreach(var v in m.EnumerateArray())Add(mat,id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("quantity").GetInt64());
+                if(a.Value.TryGetProperty("products",out var p))
+                    foreach(var v in p.EnumerateArray())Add(output,id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("quantity").GetInt64(),
+                        v.TryGetProperty("probability",out var prob)?prob.GetDouble():null);
+                if(a.Value.TryGetProperty("skills",out var s))
+                    foreach(var v in s.EnumerateArray())Add(skill,id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("level").GetInt32());
+            }
+        });
+        report("导入星系与星门");
+        using var system=Insert("solar_systems",4);
+        using var gate=Insert("gates",2);
+        Read("mapSolarSystems.jsonl",r=>{
+            int id=r.GetProperty("_key").GetInt32();
+            var names=r.GetProperty("name");
+            string? en=names.TryGetProperty("en",out var english)?english.GetString():null;
+            Add(system,id,names.TryGetProperty("zh",out var zh)?zh.GetString():en,en,
+                r.TryGetProperty("securityStatus",out var sec)?sec.GetDouble():null);
+        });
+        Read("mapStargates.jsonl",r=>Add(gate,r.GetProperty("solarSystemID").GetInt32(),r.GetProperty("destination").GetProperty("solarSystemID").GetInt32()));
+        cmd.CommandText="""
+            SELECT (SELECT count(*) FROM gates)>=10000 AND (SELECT count(*) FROM solar_systems)>=5000
+              AND (SELECT count(*) FROM blueprint_activities WHERE activity='manufacturing')>=4000
+              AND EXISTS(SELECT 1 FROM activity_materials WHERE activity='reaction')
+              AND EXISTS(SELECT 1 FROM activity_skills)
+              AND NOT EXISTS(SELECT 1 FROM gates g LEFT JOIN solar_systems a ON a.system_id=g.origin
+                  LEFT JOIN solar_systems b ON b.system_id=g.dest WHERE a.system_id IS NULL OR b.system_id IS NULL)
+            """;
+        if((long)cmd.ExecuteScalar()! !=1)throw new InvalidDataException("星门或工业配方数据不完整");
+        stop.ThrowIfCancellationRequested();
+        tx.Commit();
+    }
+}

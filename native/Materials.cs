@@ -128,11 +128,11 @@ public partial class Shell
 {
     async void ShowMaterials(object sender,RoutedEventArgs e)
     {
-        var file=ChooseLegacy();
+        var file=legacyFile??(File.Exists(Sync.StaticFile)?Sync.StaticFile:ChooseLegacy());
         if(file==null)return;
         try
         {
-            if(file!=legacyFile)
+            if(file!=legacyFile && file!=Sync.StaticFile)
             {
                 await Task.Run(()=>{using var db=Data.Open(file);using var cmd=db.CreateCommand();
                     cmd.CommandText="SELECT 1 FROM activity_materials LIMIT 1";

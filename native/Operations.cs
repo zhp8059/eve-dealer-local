@@ -28,7 +28,7 @@ internal class Operations
     readonly Dictionary<int,(string Name,string English,double? Security)> systems=[];
     readonly Dictionary<int,List<int>> gates=[];
 
-    internal static Operations Read(string file)
+    internal static Operations Read(string file,bool routesOnly=false)
     {
         Operations data=new();
         using var db=Data.Open(file);
@@ -45,7 +45,7 @@ internal class Operations
               (SELECT count(*) FROM assets WHERE scope='corp:'||id)
             FROM owners WHERE id>0 ORDER BY id
             """;
-        using(var r=cmd.ExecuteReader())
+        if(!routesOnly) using(var r=cmd.ExecuteReader())
             while(r.Read())data.Corps.Add(new(r.GetInt64(0),r.GetString(1),r.GetInt64(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5),r.GetInt64(6)));
         cmd.CommandText="SELECT system_id,coalesce(name,name_en,cast(system_id AS TEXT)),coalesce(name_en,''),security_status FROM solar_systems";
         using(var r=cmd.ExecuteReader())
@@ -54,7 +54,7 @@ internal class Operations
             SELECT corporation_id,structure_id,coalesce(name,cast(structure_id AS TEXT)),coalesce(solar_system_id,0),
             coalesce(state,'未知'),coalesce(fuel_expires,''),coalesce(fetched_at,0) FROM corp_structures WHERE corporation_id>0
             """;
-        using(var r=cmd.ExecuteReader())
+        if(!routesOnly) using(var r=cmd.ExecuteReader())
             while(r.Read())
             {
                 int sys=r.GetInt32(3);
@@ -112,13 +112,13 @@ public partial class Shell
 {
     async void ShowOperations(object sender,RoutedEventArgs e)
     {
-        var file=ChooseLegacy();
+        var file=legacyFile??(System.IO.File.Exists(Sync.StaticFile)?Sync.StaticFile:ChooseLegacy());
         if(file==null)return;
         OperationsButton.IsEnabled=false;
         try
         {
-            var data=await Task.Run(()=>Operations.Read(file));
-            RememberLegacy(file);
+            var data=await Task.Run(()=>Operations.Read(file,file==Sync.StaticFile));
+            if(file!=Sync.StaticFile)RememberLegacy(file);
             if(IsVisible)OperationsWindow(data).ShowDialog();
         }
         catch(Exception ex){MessageBox.Show(this,"无法读取旧版数据库。\n"+ex.Message,"军团与物流");}
@@ -176,7 +176,7 @@ public partial class Shell
                 Col("军团","Name",210);Col("军团 ID","Id");Col("本地角色","Members");Col("建筑","Buildings");
                 Col("未交付任务","Jobs");Col("蓝图实例","Blueprints");Col("资产记录","Assets");
                 grid.ItemsSource=data.Corps;
-                note.Text="本地缓存按军团 ID 去重。零记录可能表示未同步或缺少权限。";
+                note.Text=data.Corps.Count==0?"无军团数据，可通过主窗口打开旧版数据库。":"本地缓存按军团 ID 去重。零记录可能表示未同步或缺少权限。";
             }
             else if(page==1)
             {
@@ -215,6 +215,7 @@ public partial class Shell
         foreach(var box in new[]{from,to,cost})box.TextChanged+=(_,_)=>{grid.ItemsSource=null;note.Text="参数已变更，请重新计算。";};
         tab.SelectionChanged+=(_,_)=>Display();
         corp.SelectionChanged+=(_,_)=>Display();
+        if(data.Corps.Count==0)tab.SelectedIndex=2;
         Display();
         return win;
     }

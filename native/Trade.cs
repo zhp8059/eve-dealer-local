@@ -6,6 +6,7 @@ internal record Item(int Id, string Name, string English, string Group, decimal 
         Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
         English.Contains(q, StringComparison.OrdinalIgnoreCase) ||
         Group.Contains(q, StringComparison.OrdinalIgnoreCase);
+    [System.Text.Json.Serialization.JsonIgnore]
     public System.Windows.Media.ImageSource? Icon => Icons.Get(Id);
 }
 

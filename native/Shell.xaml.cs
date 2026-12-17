@@ -114,7 +114,8 @@ public partial class Shell : Window
             Origin.SelectionChanged+=SaveSettings;
             Destination.SelectionChanged+=SaveSettings;
             if(File.Exists(Sync.Market)) path=Sync.Market;
-            if(File.Exists(Sync.Catalog)) items=await Task.Run(()=>Data.ReadCatalog(File.OpenRead(Sync.Catalog)));
+            if(File.Exists(Sync.StaticFile)) items=await Task.Run(()=>Sync.ReadStatic(Sync.StaticFile));
+            else if(File.Exists(Sync.Catalog)) items=await Task.Run(()=>Data.ReadCatalog(File.OpenRead(Sync.Catalog)));
             DescribeSources();
             InvalidateDeals();
         }
@@ -126,11 +127,16 @@ public partial class Shell : Window
     async void RefreshClick(object sender,RoutedEventArgs e)=>await Synchronize(false);
     void AbortClick(object sender,RoutedEventArgs e)=>syncing?.Cancel();
 
-    async Task Synchronize(bool auto)
+    async void ImportSde(object sender,RoutedEventArgs e)
+    {
+        var dialog=new OpenFileDialog{Title="导入 EVE JSONL 静态数据",Filter="SDE JSONL|*.zip"};
+        if(dialog.ShowDialog(this)==true)await Synchronize(false,dialog.FileName);
+    }
+    async Task Synchronize(bool auto,string? archive=null)
     {
         if(syncing!=null || scan!=null) return;
         string a=(string)Origin.SelectedItem,b=(string)Destination.SelectedItem;
-        if(a==b){SyncLabel.Text="请选择不同的贸易中心";return;}
+        if(archive==null && a==b){SyncLabel.Text="请选择不同的贸易中心";return;}
         using var source=syncing=new();
         Abort.IsEnabled=true;
         OpenButton.IsEnabled=Calculate.IsEnabled=Refresh.IsEnabled=Origin.IsEnabled=Destination.IsEnabled=Swap.IsEnabled=false;
@@ -140,6 +146,13 @@ public partial class Shell : Window
         try
         {
             Directory.CreateDirectory(Sync.Root);
+            if(archive!=null)
+            {
+                localItems=await Task.Run(()=>service.Import(archive,Sync.StaticFile));
+                legacyFile=null;
+                SyncLabel.Text=$"已导入 {localItems.Length:N0} 个物品、工业配方和星门 · 可离线使用";
+                return;
+            }
             try
             {
                 if(await Task.Run(service.UpdateTypes) is Item[] updated) localItems=updated;
@@ -157,7 +170,8 @@ public partial class Shell : Window
         catch(Exception ex){SyncLabel.Text=ex.Message;}
         finally
         {
-            if(errors.Count==0 && !source.IsCancellationRequested) UsePublicCache();
+            if(archive!=null && legacyFile!=null) DescribeSources();
+            else if(errors.Count==0 && !source.IsCancellationRequested) UsePublicCache();
             else if(path==null || path==Sync.Market) UsePublicCache();
             else SyncLabel.Text+=" · 保留旧库行情";
             syncing=null;
