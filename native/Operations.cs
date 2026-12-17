@@ -1,0 +1,225 @@
+using Microsoft.Win32;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+
+namespace Dealer;
+
+internal record Corporation(long Id,string Name,long Members,long Buildings,long Jobs,long Blueprints,long Assets)
+{
+    public override string ToString()=>$"{Name} #{Id}";
+}
+internal record Building(long Corp,long Id,string Name,string SystemName,int SystemId,string State,DateTimeOffset? Expires,string Updated)
+{
+    public string Expiry=>Expires?.ToLocalTime().ToString("yyyy-MM-dd HH:mm")??"未知";
+    public string Fuel=>Warning(Expires,DateTimeOffset.UtcNow);
+    internal static string Warning(DateTimeOffset? expiry,DateTimeOffset now)=>(expiry-now)?.TotalDays switch
+    {
+        null=>"未知",<=0=>"已到期",<=1=>"24 小时内",<=3=>"3 天内",<=7=>"7 天内",_=>"超过 7 天"
+    };
+}
+internal record Hop(int Step,int Id,string Name,double? Security);
+
+internal class Operations
+{
+    internal List<Corporation> Corps=[];
+    internal List<Building> Sites=[];
+    readonly Dictionary<int,(string Name,string English,double? Security)> systems=[];
+    readonly Dictionary<int,List<int>> gates=[];
+
+    internal static Operations Read(string file)
+    {
+        Operations data=new();
+        using var db=Data.Open(file);
+        using var tx=db.BeginTransaction(deferred:true);
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="""
+            WITH owners AS (SELECT corporation_id id FROM characters UNION SELECT corporation_id FROM corp_structures)
+            SELECT id,coalesce((SELECT max(nullif(corporation_name,'')) FROM characters WHERE corporation_id=id),'未命名军团'),
+              (SELECT count(*) FROM characters WHERE corporation_id=id),
+              (SELECT count(*) FROM corp_structures WHERE corporation_id=id),
+              (SELECT count(*) FROM industry_jobs WHERE scope='corp:'||id AND status IN ('active','paused','ready')),
+              (SELECT count(*) FROM blueprints WHERE scope='corp:'||id),
+              (SELECT count(*) FROM assets WHERE scope='corp:'||id)
+            FROM owners WHERE id>0 ORDER BY id
+            """;
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())data.Corps.Add(new(r.GetInt64(0),r.GetString(1),r.GetInt64(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5),r.GetInt64(6)));
+        cmd.CommandText="SELECT system_id,coalesce(name,name_en,cast(system_id AS TEXT)),coalesce(name_en,''),security_status FROM solar_systems";
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())data.systems[r.GetInt32(0)]=(r.GetString(1),r.GetString(2),r.IsDBNull(3)?null:r.GetDouble(3));
+        cmd.CommandText="""
+            SELECT corporation_id,structure_id,coalesce(name,cast(structure_id AS TEXT)),coalesce(solar_system_id,0),
+            coalesce(state,'未知'),coalesce(fuel_expires,''),coalesce(fetched_at,0) FROM corp_structures WHERE corporation_id>0
+            """;
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())
+            {
+                int sys=r.GetInt32(3);
+                DateTimeOffset? expiry=DateTimeOffset.TryParse(r.GetString(5),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var t)?t:null;
+                string updated=r.GetInt64(6)>0?DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(6)).LocalDateTime.ToString("yyyy-MM-dd HH:mm"):"未知";
+                data.Sites.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),
+                    data.systems.TryGetValue(sys,out var info)?info.Name:$"未知 #{sys}",sys,r.GetString(4),expiry,updated));
+            }
+        cmd.CommandText="SELECT origin,dest FROM gates ORDER BY origin,dest";
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())
+            {
+                int from=r.GetInt32(0);
+                if(!data.gates.TryGetValue(from,out var links))data.gates[from]=links=[];
+                links.Add(r.GetInt32(1));
+            }
+        return data;
+    }
+
+    int Find(string raw)
+    {
+        string value=raw.Trim();
+        if(int.TryParse(value,out int id)&&systems.ContainsKey(id))return id;
+        if(value=="艾玛")value="Amarr";
+        var matches=systems.Where(s=>value.Length>0&&(s.Value.Name.Equals(value,StringComparison.OrdinalIgnoreCase)||
+            s.Value.English.Equals(value,StringComparison.OrdinalIgnoreCase))).Take(2).ToList();
+        if(matches.Count!=1)throw new ArgumentException("星系名称缺失或不唯一，请输入完整中英文名或星系 ID。");
+        return matches[0].Key;
+    }
+
+    internal List<Hop> Route(string origin,string destination)
+    {
+        int a=Find(origin),b=Find(destination);
+        Dictionary<int,int> previous=new(){{a,a}};
+        Queue<int> queue=new();
+        queue.Enqueue(a);
+        while(queue.TryDequeue(out int current))
+        {
+            if(current==b)
+            {
+                Stack<int> path=new();
+                while(current!=a){path.Push(current);current=previous[current];}
+                path.Push(a);
+                return path.Select((id,i)=>new Hop(i,id,systems[id].Name,systems[id].Security)).ToList();
+            }
+            if(gates.TryGetValue(current,out var links))
+                foreach(var id in links)
+                    if(systems.ContainsKey(id)&&previous.TryAdd(id,current))queue.Enqueue(id);
+        }
+        return [];
+    }
+}
+
+public partial class Shell
+{
+    async void ShowOperations(object sender,RoutedEventArgs e)
+    {
+        string? file=path;
+        if(file==null||file==Sync.Market)
+        {
+            var choose=new OpenFileDialog{Title="选择包含军团或星门数据的原版 industry.db",Filter="SQLite|*.db;*.sqlite;*.sqlite3"};
+            if(choose.ShowDialog(this)!=true)return;
+            file=choose.FileName;
+        }
+        OperationsButton.IsEnabled=false;
+        try
+        {
+            var data=await Task.Run(()=>Operations.Read(file));
+            if(IsVisible)OperationsWindow(data).ShowDialog();
+        }
+        catch(Exception ex){MessageBox.Show(this,"无法读取旧版数据库。\n"+ex.Message,"军团与物流");}
+        finally{OperationsButton.IsEnabled=true;}
+    }
+
+    internal Window OperationsWindow(Operations data)
+    {
+        var panel=new DockPanel{Margin=new Thickness(16)};
+        var win=new Window{Owner=this,Title="军团与物流 · 本地快照",Content=panel,Background=Background,Foreground=Foreground,
+            FontFamily=FontFamily,FontSize=14,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            Width=Math.Min(1150,SystemParameters.WorkArea.Width),Height=Math.Min(680,SystemParameters.WorkArea.Height)};
+        var bar=new WrapPanel();
+        DockPanel.SetDock(bar,Dock.Top);
+        panel.Children.Add(bar);
+        var tab=new ComboBox{ItemsSource=new[]{"军团概览","建筑与燃料","星门路线"},SelectedIndex=0,Width=140,Height=34};
+        bar.Children.Add(tab);
+        var corp=new ComboBox{ItemsSource=data.Corps,SelectedIndex=0,Width=260,Height=34,Margin=new Thickness(8,0,0,0)};
+        bar.Children.Add(corp);
+        var route=new WrapPanel();
+        bar.Children.Add(route);
+        TextBox Field(string label,string value)
+        {
+            route.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)});
+            var box=new TextBox{Text=value,Width=125,Padding=new Thickness(6)};
+            route.Children.Add(box);
+            return box;
+        }
+        var from=Field("起点","吉他");
+        var to=Field("终点","艾玛");
+        var cost=Field("每跳 ISK","0");
+        var run=new Button{Content="计算最短路线",Padding=new Thickness(8),Margin=new Thickness(8,0,0,0)};
+        route.Children.Add(run);
+        var supply=new Button{Content="前往选中建筑",Padding=new Thickness(8)};
+        bar.Children.Add(supply);
+        var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,12)};
+        DockPanel.SetDock(note,Dock.Top);
+        panel.Children.Add(note);
+        var grid=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,HeadersVisibility=DataGridHeadersVisibility.Column,
+            Background=Table.Background,Foreground=Table.Foreground,RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,
+            RowHeight=Table.RowHeight,GridLinesVisibility=DataGridGridLinesVisibility.None,
+            ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
+        panel.Children.Add(grid);
+        void Col(string name,string key,int width=125,string? sort=null)=>grid.Columns.Add(new DataGridTextColumn{
+            Header=name,Binding=new Binding(key){TargetNullValue="未知"},Width=width,SortMemberPath=sort??key});
+        void Display()
+        {
+            int page=tab.SelectedIndex;
+            grid.ItemsSource=null;
+            grid.Columns.Clear();
+            route.Visibility=page==2?Visibility.Visible:Visibility.Collapsed;
+            corp.Visibility=supply.Visibility=page==1?Visibility.Visible:Visibility.Collapsed;
+            if(page==0)
+            {
+                Col("军团","Name",210);Col("军团 ID","Id");Col("本地角色","Members");Col("建筑","Buildings");
+                Col("未交付任务","Jobs");Col("蓝图实例","Blueprints");Col("资产记录","Assets");
+                grid.ItemsSource=data.Corps;
+                note.Text="本地缓存按军团 ID 去重。零记录可能表示未同步或缺少权限。";
+            }
+            else if(page==1)
+            {
+                Col("建筑","Name",210);Col("星系","SystemName");Col("燃料","Fuel",120,"Expires");
+                Col("预计到期","Expiry",175,"Expires");Col("状态","State");Col("缓存时间","Updated",175);Col("建筑 ID","Id",160);
+                var rows=data.Sites.Where(x=>x.Corp==(corp.SelectedItem as Corporation)?.Id).OrderBy(x=>x.Expires??DateTimeOffset.MaxValue).ToList();
+                grid.ItemsSource=rows;
+                note.Text=$"已到期或 7 天内到期 {rows.Count(x=>x.Expires<=DateTimeOffset.UtcNow.AddDays(7))} 座 · 日期未知 {rows.Count(x=>x.Expires==null)} 座。补给前请核对缓存时间。";
+            }
+            else
+            {
+                Col("跳数","Step");Col("星系","Name",220);Col("星系 ID","Id");Col("安全等级原值","Security",195);
+                note.Text="输入星系中英文全名或 ID。仅计算最少跳数，不评估运输风险。";
+            }
+        }
+        run.Click+=(_,_)=>{
+            Display();
+            try
+            {
+                if(!decimal.TryParse(cost.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal fee))
+                    throw new ArgumentException("请输入非负每跳费用");
+                var hops=data.Route(from.Text,to.Text);
+                int jumps=hops.Count-1;
+                note.Text=hops.Count==0?"未找到可用星门路径，请检查 SDE 数据。":
+                    $"{jumps} 跳 · 单程 {fee*jumps:N2} ISK · 仅按最少跳数计算，未考虑安全风险。";
+                grid.ItemsSource=hops;
+            }
+            catch(Exception ex){note.Text=ex.Message;}
+        };
+        supply.Click+=(_,_)=>{
+            if(grid.SelectedItem is not Building b || b.SystemId<=0){note.Text="请先选择有星系记录的建筑。";return;}
+            tab.SelectedIndex=2;
+            to.Text=b.SystemId.ToString();
+            run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        foreach(var box in new[]{from,to,cost})box.TextChanged+=(_,_)=>{grid.ItemsSource=null;note.Text="参数已变更，请重新计算。";};
+        tab.SelectionChanged+=(_,_)=>Display();
+        corp.SelectionChanged+=(_,_)=>Display();
+        Display();
+        return win;
+    }
+}

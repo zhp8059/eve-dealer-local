@@ -33,6 +33,7 @@ internal static class Checks
                 Require(rejected,"audience");
                 List<Holding> holdings=[];
                 Finance? finance=null;
+                Operations? ops=null;
                 Require(Materials.Quantity(32000,1,0,0.9702m,false)==31047 &&
                     Materials.Quantity(1,12,10,0.9m,false)==12 &&
                     Materials.Quantity(100,1,10,1,true)==100,"material rounding");
@@ -111,12 +112,15 @@ internal static class Checks
                                 CREATE TABLE character_orders(character_id,order_id,type_id,is_buy_order,price,volume_remain,fetched_at,state,is_corporation);
                                 INSERT INTO character_orders VALUES(1,1,1,1,2.5,4,1,'active',0),(1,2,1,0,4,3,1,'active',1),
                                   (2,3,1,0,10,1,1,'cancelled',0),(2,4,2,0,8,5,2,'active',0);
-                                CREATE TABLE solar_systems(system_id,name);
-                                INSERT INTO solar_systems VALUES(9,'吉他');
+                                CREATE TABLE solar_systems(system_id,name,name_en,security_status);
+                                INSERT INTO solar_systems VALUES(9,'吉他','Jita',0.9),(10,'中转','Via',0.1),(11,'艾玛','Amarr',1);
+                                CREATE TABLE gates(origin,dest);
+                                INSERT INTO gates VALUES(9,10),(10,9),(10,11),(9,11);
                                 CREATE TABLE stations(station_id,name,solar_system_id);
                                 INSERT INTO stations VALUES(6,'四号站',9);
                                 CREATE TABLE structures(structure_id,name,solar_system_id);
-                                CREATE TABLE corp_structures(structure_id,name,solar_system_id);
+                                CREATE TABLE corp_structures(structure_id,name,solar_system_id,corporation_id,state,fuel_expires,fetched_at);
+                                INSERT INTO corp_structures VALUES(888,'工业站',11,1,'normal','bad',1);
                                 CREATE TABLE character_profiles(character_id,auto_skills,skills);
                                 INSERT INTO character_profiles VALUES(1,0,'{"3380":5,"3388":5}'),(2,1,'{"3387":1}');
                                 CREATE TABLE kv(k,v);
@@ -138,6 +142,12 @@ internal static class Checks
                                 """;
                             cmd.ExecuteNonQuery();
                         }
+                        ops=Operations.Read(file);
+                        Require(ops.Corps.Single() is {Members:2,Buildings:1,Assets:1} && ops.Sites.Single().Fuel=="未知","corp isolation");
+                        var nowUtc=DateTimeOffset.UtcNow;
+                        Require(Building.Warning(nowUtc,nowUtc)=="已到期" && Building.Warning(nowUtc.AddDays(1),nowUtc)=="24 小时内" &&
+                            Building.Warning(nowUtc.AddDays(3),nowUtc)=="3 天内" && Building.Warning(nowUtc.AddDays(7),nowUtc)=="7 天内","fuel thresholds");
+                        Require(ops.Route("Jita","11").Count==2 && ops.Route("11","9").Count==0 && ops.Route("吉他","9").Count==1,"directed gates");
                         finance=Finance.Read(file);
                         Require(finance.Wallets.Count==2 && finance.Wallets[0].Cash==0 && finance.Wallets[1].Cash==null,"missing wallet");
                         Require(finance.Orders.Count==2 && finance.Orders.Single(o=>o.Buy).Amount==10 &&
@@ -201,6 +211,21 @@ internal static class Checks
                 }
                 var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
                 w.Show();
+                if(ops!=null)
+                {
+                    var report=w.OperationsWindow(ops);
+                    report.ShowInTaskbar=false;
+                    report.Opacity=0;
+                    report.Show();
+                    var body=(System.Windows.Controls.DockPanel)report.Content;
+                    var bar=(System.Windows.Controls.WrapPanel)body.Children[0];
+                    var grid=(System.Windows.Controls.DataGrid)body.Children[^1];
+                    ((System.Windows.Controls.ComboBox)bar.Children[0]).SelectedIndex=1;
+                    grid.SelectedIndex=0;
+                    ((System.Windows.Controls.Button)bar.Children[3]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(grid.Items.Count==2 && grid.Items[1] is Hop {Id:11},"supply route");
+                    report.Close();
+                }
                 if(finance!=null)
                 {
                     var report=w.FinanceWindow(finance);
@@ -251,6 +276,9 @@ internal static class Checks
                 if (args.Length>1)
                 {
                     await w.LoadData(args[1]);
+                    var route=Operations.Read(args[1]).Route("Jita","Amarr");
+                    Require(route.Count>1 && route.First().Id==30000142 && route.Last().Id==30002187,"live route");
+                    Console.WriteLine($"jumps={route.Count-1}");
                     Require(Materials.Summary([new(1,"A",1,2,5m),new(2,"B",1,1,null)]).Contains("无法估算总额"),"missing price");
                     var inputs=Materials.Read(args[1],681,2,10,1,false,null);
                     Require(inputs.Output==2 && inputs.Rows.Any(m=>m.Id==38 && m.Needed==155),"real recipe");
