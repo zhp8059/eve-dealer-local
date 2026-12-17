@@ -42,7 +42,10 @@ internal sealed partial class Sync
         {
             WriteStatic(file,temp,build,items);
             stop.ThrowIfCancellationRequested();
-            if(ReadStatic(temp,build).Length!=items.Length)throw new InvalidDataException("物品回读失败");
+            report("校验临时 SDE 库完整性与物品目录");
+            var info=Backup.Inspect(temp);
+            if(info.Kind!="独立 SDE 库" || info.Types!=items.Length || !ReadStatic(temp,build).SequenceEqual(items))
+                throw new InvalidDataException("SDE 物品回读不一致，已停止替换。");
             stop.ThrowIfCancellationRequested();
             if(File.Exists(target) && new FileInfo(target).Length>0)
             {

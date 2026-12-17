@@ -133,7 +133,7 @@ internal static class Checks
                         try{svc.Import(target,target);}
                         catch(System.IO.InvalidDataException){damaged=true;}
                         Require(damaged,"invalid archive");
-                        Require(Sync.ReadStatic(target,build).Length==types.Length && Sync.ReadStatic(target,build+1).Length==0,"static version");
+                        Require(Sync.ReadStatic(target,build).SequenceEqual(types) && Sync.ReadStatic(target,build+1).Length==0,"static version");
                         var chain=Materials.Expand(target,681,2,10,1,false,null,target+".missing");
                         Require(chain.Purchases.Any(m=>m.Id==38 && m.Needed==155) && chain.Cost==null,"real chain missing prices");
                         var trial=new Invention([new("产物",4,.5m)],[new(1,"材料",2,2,50)],new(){[34201]=10},"测试");
