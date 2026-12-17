@@ -69,8 +69,35 @@ internal static class Trade
         return load;
     }
 
+    internal static List<Deal> Marginal(IEnumerable<Deal> first,Limits remaining,
+        Func<Item,Limits,long,Deal?> quote,CancellationToken token)
+    {
+        Dictionary<int,Deal> loaded=[];
+        PriorityQueue<Deal,(decimal,int)> queue=new();
+        foreach(var d in first)queue.Enqueue(d,(-d.Density,d.Item.Id));
+        while(remaining.Cash>0 && remaining.Cargo>0 && queue.TryDequeue(out var row,out _))
+        {
+            token.ThrowIfCancellationRequested();
+            int id=row.Item.Id;
+            var prior=loaded.GetValueOrDefault(id);
+            decimal cash=remaining.Cash+(prior?.Cost??0),room=remaining.Cargo+(prior?.Space??0);
+            if(row.Cost<=cash && row.Space<=room)
+            {
+                loaded[id]=prior=row;
+                remaining=remaining with {Cash=cash-row.Cost,Cargo=room-row.Space};
+                if(remaining.Cash<=0 || remaining.Cargo<=0)break;
+            }
+            // Requote the entire prefix so partial fills still respect both order minimums.
+            var next=quote(row.Item,remaining with {Cash=cash,Cargo=room},prior?.Qty??0);
+            if(next==null || next.Qty<=(prior?.Qty??0) || next.Net<=(prior?.Net??0))continue;
+            decimal gain=(next.Net-(prior?.Net??0))/(next.Space-(prior?.Space??0));
+            queue.Enqueue(next,(-gain,id));
+        }
+        return loaded.Values.ToList();
+    }
+
     // Both books arrive in execution order. Roll back the whole bid if its minimum cannot be met.
-    public static Deal? Match(Item item, List<Order> asks, List<Order> bids, Limits p, decimal avg)
+    public static Deal? Match(Item item, List<Order> asks, List<Order> bids, Limits p, decimal avg,long after=-1)
     {
         if (item.Size <= 0 || asks.Count == 0) return null;
         decimal room = decimal.Floor(p.Cargo / item.Size), slip = p.Slip / 100;
@@ -97,6 +124,9 @@ internal static class Trade
                 sales += n * bid.Price;
                 left -= n;
                 if (left == 0 && ++i < asks.Count) left = asks[i].Qty;
+                if(after>=0 && qty>after && qty-before.qty>=Math.Min(bid.Qty,bid.Minimum) &&
+                   net>=p.MinNet && (avg<=0 || sales/qty/avg is >=0.5m and <=2m))
+                    return new(item,qty,purchases/qty,sales/qty,cost,net,avg>0?"":"缺成交历史");
             }
             if (qty - before.qty < Math.Min(bid.Qty, bid.Minimum))
                 (i, left, qty, cost, net, purchases, sales) = before;

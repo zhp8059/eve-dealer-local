@@ -52,6 +52,13 @@ internal static class Checks
                 Require(packed[0].Item.Id==35 && packed[1].Qty==1 && packed.Sum(d=>d.Cost)==46,"shared cash");
                 var full=Trade.Load(candidates,cargoLimits with {Cash=100},2,Quote,default);
                 Require(full.Sum(d=>d.Space)==5 && full[1].Qty==2,"shared cargo");
+                Deal? Step(Item x,Limits l,long after)=>Trade.Match(x,x.Id==34?[new(1,1),new(9,4)]:[new(5,4)],[new(10,5)],l,0,after);
+                var firstSteps=new[]{Step(item,p,0)!,Step(item with {Id=35},p,0)!};
+                var marginal=Trade.Marginal(firstSteps,p,Step,default);
+                Require(marginal.Count==2 && marginal[0].Qty==1 && marginal[1].Qty==4 && marginal.Sum(x=>x.Net)==29,"marginal volume");
+                var tight=Trade.Marginal(firstSteps,p with {Cash=11},Step,default);
+                Require(tight.Sum(x=>x.Cost)==11 && tight.Sum(x=>x.Qty)==3,"marginal cash");
+                Require(Trade.Match(item,[new(1,1),new(2,3)],[new(10,4,3)],p,0,0)?.Qty==4,"marginal minimum");
                 var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
                 Require(deal is { Qty:5, Cost:56, Net:19 }, "minimum rollback");
                 Require(Trade.Match(item,[new(10,5,4)],[new(15,3)],p,0)==null,"ask minimum");
@@ -848,7 +855,7 @@ internal static class Checks
                         Require(trend.Contains("+150") && trend.Contains("-93") &&
                             stats.Comparison(30,today).Contains("上期无有效成交") &&
                             stats.Comparison(7,today.AddDays(7)).Contains("无有效成交"),"adjacent history periods");
-                        foreach(int strategy in new[]{1,2,3})
+                        foreach(int strategy in new[]{1,2,3,4})
                         {
                             var shipment=Data.Scan(file,[item],1,2,p,false,default,strategy);
                             Require(shipment.Deals.Single().Net==20 && shipment.Status.Contains("整单投入"),"fresh manifest");

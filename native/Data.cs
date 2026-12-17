@@ -171,11 +171,11 @@ internal static class Data
                 averages[type] = (decimal)r.GetDouble(1);
                 monthly[r.GetInt32(0)] = r.GetInt64(2);
             }
-        Deal? MatchAgain(Item item,Limits left)
+        Deal? MatchAgain(Item item,Limits left,long after)
         {
             decimal avg=averages.GetValueOrDefault(item.Id);
             long volume=monthly.GetValueOrDefault(item.Id);
-            var result=listing==null?Trade.Match(item,asks[item.Id],bids[item.Id],left,avg):
+            var result=listing==null?Trade.Match(item,asks[item.Id],bids[item.Id],left,avg,after):
                 listing.Estimate(item,asks[item.Id],bids[item.Id][0].Price,left,avg,volume);
             if(result==null || result.Net<left.MinNet || result.Roi<left.MinRoi/100m || result.Density<left.MinDensity)return null;
             return volume>0?result with {Daily=volume/30m}:result;
@@ -184,12 +184,13 @@ internal static class Data
         foreach (var item in items)
         {
             token.ThrowIfCancellationRequested();
-            if (asks.ContainsKey(item.Id) && bids.ContainsKey(item.Id) && MatchAgain(item,limits) is Deal deal)
+            if (asks.ContainsKey(item.Id) && bids.ContainsKey(item.Id) && MatchAgain(item,limits,strategy==4?0:-1) is Deal deal)
                 deals.Add(deal);
         }
         if(strategy!=0)
         {
-            var load=Trade.Load(deals,limits,strategy,MatchAgain,token);
+            var load=strategy==4 ? Trade.Marginal(deals,limits,MatchAgain,token) :
+                Trade.Load(deals,limits,strategy,(item,left)=>MatchAgain(item,left,-1),token);
 
             if(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-stamps.Values.Min()>900)
                 return new([],status+" · 计算期间报价已过期，请同步");
