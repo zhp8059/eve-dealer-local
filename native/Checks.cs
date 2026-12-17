@@ -32,6 +32,7 @@ internal static class Checks
                 try{await Login.Verify(jwt,"other",[key]);}catch(InvalidOperationException){rejected=true;}
                 Require(rejected,"audience");
                 List<Holding> holdings=[];
+                Finance? finance=null;
                 Require(Materials.Quantity(32000,1,0,0.9702m,false)==31047 &&
                     Materials.Quantity(1,12,10,0.9m,false)==12 &&
                     Materials.Quantity(100,1,10,1,true)==100,"material rounding");
@@ -100,6 +101,16 @@ internal static class Checks
                                 CREATE TABLE activity_products(blueprint_type_id,activity,product_type_id,quantity,probability);
                                 INSERT INTO activity_products VALUES(2,'manufacturing',3,2,NULL);
                                 INSERT INTO types VALUES(1,'容器','Box'),(2,'蓝图','Blueprint');
+                                CREATE TABLE wallet_balances(scope,cash,source,updated_at);
+                                INSERT INTO wallet_balances VALUES('char:1',0,'manual',1),('corp:1',900,'manual',1);
+                                CREATE TABLE asset_snapshots(scope,snapshot_date,total_value,inventory_value,production_value,orders_value,cash);
+                                INSERT INTO asset_snapshots VALUES
+                                  ('char:1','2025-01-01',100,0,0,0,0),('char:2','2025-01-01',200,0,0,0,0),
+                                  ('char:1','2025-01-02',130,0,0,0,0),('char:2','2025-01-02',190,0,0,0,0),
+                                  ('char:2','2025-01-03',990,0,0,0,0);
+                                CREATE TABLE character_orders(character_id,order_id,type_id,is_buy_order,price,volume_remain,fetched_at,state,is_corporation);
+                                INSERT INTO character_orders VALUES(1,1,1,1,2.5,4,1,'active',0),(1,2,1,0,4,3,1,'active',1),
+                                  (2,3,1,0,10,1,1,'cancelled',0),(2,4,2,0,8,5,2,'active',0);
                                 CREATE TABLE solar_systems(system_id,name);
                                 INSERT INTO solar_systems VALUES(9,'吉他');
                                 CREATE TABLE stations(station_id,name,solar_system_id);
@@ -127,6 +138,11 @@ internal static class Checks
                                 """;
                             cmd.ExecuteNonQuery();
                         }
+                        finance=Finance.Read(file);
+                        Require(finance.Wallets.Count==2 && finance.Wallets[0].Cash==0 && finance.Wallets[1].Cash==null,"missing wallet");
+                        Require(finance.Orders.Count==2 && finance.Orders.Single(o=>o.Buy).Amount==10 &&
+                            finance.Orders.Single(o=>!o.Buy).Amount==40,"personal outstanding orders");
+                        Require(Finance.Change(finance.History,2).Contains("资产变化 20"),"complete dates");
                         holdings=Holding.Read(file);
                         var original=holdings.Single(h=>h.Kind=="原图 BPO");
                         Require(original.Remaining=="无限" && original.Job.Contains("制造") &&
@@ -185,6 +201,23 @@ internal static class Checks
                 }
                 var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
                 w.Show();
+                if(finance!=null)
+                {
+                    var report=w.FinanceWindow(finance);
+                    report.ShowInTaskbar=false;
+                    report.Opacity=0;
+                    report.Show();
+                    var body=(System.Windows.Controls.DockPanel)report.Content;
+                    var bar=(System.Windows.Controls.WrapPanel)body.Children[0];
+                    var grid=(System.Windows.Controls.DataGrid)body.Children[^1];
+                    var tab=(System.Windows.Controls.ComboBox)bar.Children[0];
+                    tab.SelectedIndex=1;
+                    Require(grid.Items.Count==5,"history page");
+                    tab.SelectedIndex=2;
+                    ((System.Windows.Controls.ComboBox)bar.Children[1]).SelectedIndex=2;
+                    Require(grid.Items.Count==1 && ((Listing)grid.Items[0]).Amount==40,"filter orders");
+                    report.Close();
+                }
                 if(holdings.Count>0)
                 {
                     var inventory=w.HoldingsWindow(holdings);
