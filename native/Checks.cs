@@ -360,9 +360,16 @@ internal static class Checks
                         catch(InvalidOperationException ex){excess=ex.Message.Contains("流程不足");}
                         Require(excess,"cumulative runs");
                         var supplier=available with {Id=81,Type=10};
-                        var linked=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(supplier,1,1)],true);
+                        var linked=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(supplier,3,1)],true);
                         Require(linked.Single(x=>x.Id==30).Parents=="81" && linked.Single(x=>x.Id==50).Parents=="" &&
                             linked.Single(x=>x.Id==30).Start>=linked.Single(x=>x.Id==81).Finish,"dependency order and isolation");
+                        var shared=new Work[]{new(available,1,1),new(second,1,1),new(supplier,4,1)};
+                        bool shortage=false;
+                        try{Schedule.Build(file,shared,true,1,true);}
+                        catch(InvalidOperationException ex){shortage=ex.Message.Contains("需求 10，产出 8，库存抵扣 1，缺少 1");}
+                        Require(shortage,"shared output and stock counted once");
+                        Require(Schedule.Build(file,shared,true,0.8m).Count==3,"material factor per job");
+                        Require(Schedule.Build(file,[new(available,1,1),new(supplier,2,1)],true,1,true).Count==2,"stock covers shortage");
                         bool circular=false;
                         try{Schedule.Build(file,[new(available with {Id=82,Type=12},1,1)],true);}
                         catch(InvalidOperationException ex){circular=ex.Message.Contains("循环");}

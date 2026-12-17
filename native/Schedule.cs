@@ -37,7 +37,7 @@ internal static class Schedule
         return result;
     }
 
-    internal static List<Planned> Build(string file,IEnumerable<Work> orders,bool dependencies=false)
+    internal static List<Planned> Build(string file,IEnumerable<Work> orders,bool dependencies=false,decimal materialFactor=1,bool useStock=false)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
@@ -67,23 +67,38 @@ internal static class Schedule
         if(dependencies)
         {
             var producers=new Dictionary<(string,int),List<int>>();
+            Dictionary<(string Scope,int Id),long> supply=[],demand=[];
             var materials=jobs.Select(_=>new List<int>()).ToArray();
             for(int i=0;i<jobs.Count;i++)
             {
                 var bp=jobs[i].Blueprint;
                 cmd.Parameters.Clear();
                 cmd.Parameters.AddWithValue("$type",bp.Type);
+                cmd.Parameters.AddWithValue("$owner",bp.Scope);
+                cmd.Parameters.AddWithValue("$item",bp.Id);
                 cmd.CommandText="""
-                    SELECT product_type_id,1 FROM activity_products WHERE blueprint_type_id=$type
+                    SELECT product_type_id,1,quantity,NULL FROM activity_products WHERE blueprint_type_id=$type
                         AND activity='manufacturing' AND coalesce(probability,1)=1 AND quantity>0
-                    UNION ALL SELECT material_type_id,0 FROM activity_materials WHERE blueprint_type_id=$type
+                    UNION ALL SELECT material_type_id,0,quantity,
+                        (SELECT material_efficiency FROM blueprints WHERE scope=$owner AND item_id=$item AND type_id=$type)
+                        FROM activity_materials WHERE blueprint_type_id=$type
                         AND activity='manufacturing'
                     """;
                 using var r=cmd.ExecuteReader();
                 while(r.Read())
                 {
                     int id=r.GetInt32(0);
-                    if(!r.GetBoolean(1)){materials[i].Add(id);continue;}
+                    var key=(bp.Scope,id);
+                    long units=r.GetInt64(2);
+                    if(!r.GetBoolean(1))
+                    {
+                        if(r.IsDBNull(3))throw new InvalidOperationException(bp.Name+" 缺少有效 ME，请重新打开蓝图库。");
+                        long required=Materials.Quantity(units,jobs[i].Runs,r.GetInt32(3),materialFactor,false);
+                        demand[key]=checked(demand.GetValueOrDefault(key)+required);
+                        materials[i].Add(id);
+                        continue;
+                    }
+                    supply[key]=checked(supply.GetValueOrDefault(key)+units*jobs[i].Runs);
                     if(!producers.TryGetValue((bp.Scope,id),out var list))producers[(bp.Scope,id)]=list=[];
                     list.Add(i);
                 }
@@ -91,6 +106,23 @@ internal static class Schedule
             for(int i=0;i<jobs.Count;i++)
                 foreach(int id in materials[i])
                     if(producers.TryGetValue((jobs[i].Blueprint.Scope,id),out var list))parents[i].UnionWith(list);
+
+            foreach(var (key,required) in demand)
+            {
+                if(!supply.TryGetValue(key,out long made)||made>=required)continue;
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("$owner",key.Scope);
+                cmd.Parameters.AddWithValue("$id",key.Id);
+                long stock=0;
+                if(useStock)
+                {
+                    cmd.CommandText="SELECT coalesce(sum(quantity),0) FROM assets WHERE scope=$owner AND type_id=$id AND quantity>0";
+                    stock=(long)cmd.ExecuteScalar()!;
+                }
+                if(stock>=required-made)continue;
+                cmd.CommandText="SELECT coalesce(name,name_en) FROM types WHERE type_id=$id";
+                throw new InvalidOperationException($"{key.Scope} · {cmd.ExecuteScalar()} #{key.Id} 前置产量不足：需求 {required}，产出 {made}，库存抵扣 {stock}，缺少 {required-made-stock}。请增加前置流程或移除该前置工单改为外购。");
+            }
         }
         var completed=new Dictionary<int,long>();
         var pending=Enumerable.Range(0,jobs.Count).ToList();
@@ -180,7 +212,7 @@ public partial class Shell
         var win=new Window{Owner=owner,Title="制造排程 · 本地模拟",Content=panel,Background=Background,Foreground=Foreground,
             FontFamily=FontFamily,FontSize=14,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Width=Math.Min(1080,SystemParameters.WorkArea.Width),Height=Math.Min(660,SystemParameters.WorkArea.Height)};
-        var note=new TextBlock{Text="按列表顺序安排，双击流程或设施时间倍率可修改。时间从零开始，按天.时:分:秒显示。仅使用缓存空闲槽，未检查材料与军团职位。",TextWrapping=TextWrapping.Wrap};
+        var note=new TextBlock{Text="按列表顺序安排，双击流程或设施时间倍率可修改。时间从零开始，按天.时:分:秒显示。依赖排程仅核对所选工单间的供需，不检查外购材料和军团职位。",TextWrapping=TextWrapping.Wrap};
         DockPanel.SetDock(note,Dock.Top);
         panel.Children.Add(note);
         var button=new Button{Content="计算制造排程",Padding=new Thickness(8),Margin=new Thickness(0,8,0,8)};
@@ -257,11 +289,13 @@ public partial class Shell
             try
             {
                 var jobs=input.Items.Cast<ScheduleInput>().Select(x=>x.Job()).ToList();
+                bool dependencies=linked.IsChecked==true;
+                bool deduct=inventory.IsChecked==true;
+                decimal multiplier=1;
+                if((procure||dependencies)&&!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out multiplier))
+                    throw new ArgumentException("请填写设施材料倍率，例如 0.98。");
                 if(procure)
                 {
-                    if(!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier))
-                        throw new ArgumentException("请填写设施材料倍率，例如 0.98。");
-                    bool deduct=inventory.IsChecked==true;
                     status.Text="正在合并材料需求…";
                     var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct));
                     var total=Appraisal.Total(rows.Where(m=>m.Buy>0).Select(m=>m.Purchase).DefaultIfEmpty(0m));
@@ -271,10 +305,9 @@ public partial class Shell
                         (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+" · 不含运费和安装费，未检查角色技能";
                     return;
                 }
-                bool dependencies=linked.IsChecked==true;
-                var plan=await Task.Run(()=>Schedule.Build(file,jobs,dependencies));
+                var plan=await Task.Run(()=>Schedule.Build(file,jobs,dependencies,multiplier,deduct));
                 output.ItemsSource=plan;
-                status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考"+(dependencies?" · 等待全部匹配前置工单，未核对产量与物流":"");
+                status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考"+(dependencies?" · 已核对匹配工单供需，未核对外购与物流":"");
             }
             catch(Exception ex){status.Text=ex.Message;}
             finally{actions.IsEnabled=input.IsEnabled=true;}
