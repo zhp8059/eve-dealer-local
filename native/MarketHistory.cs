@@ -11,6 +11,17 @@ namespace Dealer;
 internal record MarketDay(DateOnly Day,long Volume,decimal Average);
 internal record HistorySeries(List<MarketDay> Days,DateTimeOffset Fetched,DateTimeOffset Expires)
 {
+    internal string Comparison(int days,DateOnly today)
+    {
+        var current=Summary(days,today);
+        var previous=Summary(days,today.AddDays(-days));
+        if(current.Price is not decimal price)return $"{days} 天 · 无有效成交";
+        string line=$"{days} 天 · 成交 {current.Volume:N0} · 日均 {(decimal)current.Volume/days:N1} · 加权均价 {price:N2} ISK";
+        if(previous.Price is not >0)return line+" · 上期无有效成交";
+        return line+
+            $"\n较前 {days} 天 · 成交量 {(decimal)current.Volume/previous.Volume-1:+0.00%;-0.00%;0.00%} · 均价 {price/previous.Price.Value-1:+0.00%;-0.00%;0.00%}";
+    }
+
     internal (long Volume,decimal? Price) Summary(int days,DateOnly today)
     {
         var sample=Days.Where(d=>d.Day<=today && d.Day>today.AddDays(-days)).ToList();
@@ -129,11 +140,10 @@ public partial class Shell
         {
             table.ItemsSource=series.Days;
             summary.Text=$"ESI 星域数据 · 采集于 {series.Fetched.LocalDateTime:yyyy-MM-dd HH:mm} · 非单站成交";
+            var today=DateOnly.FromDateTime(DateTime.UtcNow);
+            summary.Text+="\n按 UTC 自然日统计，含今日。缺失日期未补值，成交量可能偏低。";
             foreach(int days in new[]{7,30,90})
-            {
-                var (total,price)=series.Summary(days,DateOnly.FromDateTime(DateTime.UtcNow));
-                summary.Text+=price==null?$"\n{days} 天 · 无有效成交":$"\n{days} 天 · 成交 {total:N0} · 日均 {(decimal)total/days:N1} · 加权均价 {price:N2} ISK";
-            }
+                summary.Text+="\n"+series.Comparison(days,today);
             if(path!=Sync.Market)summary.Text+="\n当前使用旧库行情，新增历史仅用于独立行情库。";
         }
         win.Loaded+=async (_,_)=>{

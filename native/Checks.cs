@@ -759,6 +759,10 @@ internal static class Checks
                         var today=DateOnly.FromDateTime(DateTime.UtcNow);
                         var stats=new HistorySeries([new(today,5,10),new(today.AddDays(-6),15,2),new(today.AddDays(-7),8,60)],default,default);
                         Require(stats.Summary(7,today)==(20L,4m),"weighted history");
+                        var trend=stats.Comparison(7,today);
+                        Require(trend.Contains("+150") && trend.Contains("-93") &&
+                            stats.Comparison(30,today).Contains("上期无有效成交") &&
+                            stats.Comparison(7,today.AddDays(7)).Contains("无有效成交"),"adjacent history periods");
                         foreach(int strategy in new[]{1,2,3})
                         {
                             var shipment=Data.Scan(file,[item],1,2,p,false,default,strategy);

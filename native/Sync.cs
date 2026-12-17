@@ -22,7 +22,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         for(int attempt=0;;attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,url);
-            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.46 (+https://github.com/zhp8059/eve-dealer-local)");
+            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.47 (+https://github.com/zhp8059/eve-dealer-local)");
             if(url.StartsWith("https://esi.")) req.Headers.Add("X-Compatibility-Date","2026-08-18");
             var res = await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,stop);
             if(res.IsSuccessStatusCode) return res;
