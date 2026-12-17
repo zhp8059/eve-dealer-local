@@ -44,3 +44,7 @@ Get-Content "$d/result.log" -Tail 1
 前两轮各 10 次。首轮控件转换失败 8 次，另有 JSON 解析异常和 type_materials 写入 SQLite Error 11 各 1 次。第二轮控件匹配失败 9 次，唯一键冲突 1 次。第三轮 9/10 通过，第 5 次 blueprints.jsonl 第 5083 行 activity_materials 写入出现 SQLite Error 11。以上均为中间构建。最终构建改用选中行并补充批次计数断言。
 
 最终 EXE E6AC8702C6CAE3885D269AD64F5694D27ECE511DBFBAECAEAFE2ED9A7AAE2711，隔离运行 7/10 通过，7 次均通过 47 条基线。第 4 次备份或回读旧测试库时出现 NullReferenceException，替换停止。第 5 次最后阶段为解析物品与分组，退出 -1073740791。第 9 次 blueprints.jsonl 第 651 行 activity_skills 写入 SQLite Error 11。输入及 EXE 摘要前后一致。仍阻断发布。未做真实在线批量、手动多选交互及另一台 Windows 验证。
+
+### 0.9.54 打包后处理器亲和性对照
+
+同一 EXE 和五份样本与基线的 SHA256 与原测试一致。仅在独立 PowerShell 测试进程将 ProcessorAffinity 设为 1，并逐个确认子进程继承掩码，即限定逻辑处理器 0。按上方隔离规程 10/10 退出 0、PASS、47 条对照通过（../affinity054）。原默认调度仍为 7/10。原第 4 次异常发生在 Backup.Copy → ReadStatic → ReadCatalog → Utf8JsonReader.GetString。未修改程序亲和性。本次结果不能证明硬件故障或排除应用问题。下一步换逻辑处理器及默认调度做交错对照，仍需独立 Windows 复核。
