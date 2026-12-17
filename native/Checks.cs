@@ -370,6 +370,14 @@ internal static class Checks
                             Require(Materials.StockAt(siteTx,"char:1",6)[1]==2,"nested site stock");
                         Require(Materials.Shopping(file,shared,1,true,true,6).Single(m=>m.Id==1).Buy==2 &&
                             Materials.Shopping(file,shared,1,true,true,77).Single(m=>m.Id==1).Buy==1,"site shopping");
+                        List<Transfer> moves=[];
+                        var moved=Materials.Shopping(file,shared,1,true,true,6,moves).Single(m=>m.Id==1);
+                        Require(moved.Planned==8 && moved.Incoming==1 && moved.Buy==1 && moved.Purchase==10 &&
+                            moves.Single(m=>m.Type==1).Destination==6 && moves.All(m=>m.Owner.Contains("char:2") && m.From.EndsWith("#77")),
+                            "transfer after planned supply and scope isolation");
+                        moves.Clear();
+                        var local=Materials.Shopping(file,shared,1,true,true,77,moves);
+                        Require(moves.Count==0 && local.All(m=>m.Incoming==0),"exclude local and foreign stock");
                         var gap=Materials.Shopping(file,shared,1,true,true).Single(m=>m.Id==1);
                         Require(gap.Needed==10 && gap.Stock==1 && gap.Planned==8 && gap.Buy==1 && gap.Purchase==10,"net shopping");
                         var isolated=Materials.Shopping(file,[new(available,1,1),new(corp,1,1),new(supplier,4,1)],1,true,true).Single(m=>m.Id==1);

@@ -237,6 +237,10 @@ public partial class Shell
             sites.Items.Add(new ComboBoxItem{Content=$"{h.SiteName} #{h.Site}",Tag=h.Site});
         sites.SelectedIndex=0;
         actions.Children.Add(sites);
+        var transfer=new CheckBox{Content="采购模拟异地调拨",IsEnabled=false,Foreground=Foreground,Margin=new Thickness(6),VerticalAlignment=VerticalAlignment.Center};
+        actions.Children.Add(transfer);
+        var toggle=new Button{Content="查看调拨",IsEnabled=false,Padding=new Thickness(6)};
+        actions.Children.Add(toggle);
         var shopping=new Button{Content="批量采购",Padding=new Thickness(8)};
         actions.Children.Add(shopping);
         var copy=new Button{Content="复制多买",Padding=new Thickness(8),IsEnabled=false};
@@ -264,25 +268,46 @@ public partial class Shell
         var output=GridOf(("角色","Pilot",180),("槽","Slot",55),("蓝图","Name",175),("实例","Id",150),
             ("流程","Runs",70),("开始","Start",115),("完成","Finish",115),("工时","Duration",115),("前置实例","Parents",180));
         var cart=GridOf(("材料","Name",215),("类型 ID","Id",90),("总需求","Needed",115),("库存抵扣","Stock",100),("计划抵扣","Planned",100),
-            ("需采购","Buy",115),("缓存均价","Reference",130),("采购金额 ISK","Purchase",170));
-        foreach(var column in cart.Columns.OfType<DataGridTextColumn>().Skip(6))
+            ("拟调入","Incoming",90),("需采购","Buy",115),("缓存均价","Reference",130),("采购金额 ISK","Purchase",170));
+        foreach(var column in cart.Columns.OfType<DataGridTextColumn>().Skip(7))
             column.Binding=new Binding(column.Header.ToString()=="缓存均价"?"Reference":"Purchase"){StringFormat="N2",TargetNullValue="缺价"};
         var results=new Grid();
+        var routes=GridOf(("所属方","Owner",210),("材料","Name",175),("类型 ID","Type",90),("来源","From",220),
+            ("目的地 ID","Destination",150),("调拨数量","Quantity",115));
+        routes.Visibility=Visibility.Collapsed;
+        results.Children.Add(routes);
         results.Children.Add(output);
         results.Children.Add(cart);
         cart.Visibility=Visibility.Collapsed;
         panel.Children.Add(results);
         void Clear()
         {
-            output.ItemsSource=cart.ItemsSource=null;
+            output.ItemsSource=cart.ItemsSource=routes.ItemsSource=null;
+            routes.Visibility=Visibility.Collapsed;
+            toggle.Content="查看调拨";
+            toggle.IsEnabled=false;
             copy.IsEnabled=false;
             status.Text="修改后请重新计算";
         }
         input.BeginningEdit+=(_,_)=>Clear();
         input.Sorting+=(_,_)=>Clear();
         linked.Click+=(_,_)=>Clear();
-        inventory.Click+=(_,_)=>{sites.IsEnabled=inventory.IsChecked==true;Clear();};
-        sites.SelectionChanged+=(_,_)=>Clear();
+        void SiteChanged(object? sender,RoutedEventArgs e)
+        {
+            sites.IsEnabled=inventory.IsChecked==true;
+            transfer.IsEnabled=sites.IsEnabled && sites.SelectedIndex>0;
+            transfer.IsChecked=false;
+            Clear();
+        }
+        inventory.Click+=SiteChanged;
+        sites.SelectionChanged+=SiteChanged;
+        transfer.Click+=(_,_)=>Clear();
+        toggle.Click+=(_,_)=>{
+            bool show=routes.Visibility!=Visibility.Visible;
+            routes.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            cart.Visibility=show?Visibility.Collapsed:Visibility.Visible;
+            toggle.Content=show?"返回采购":"查看调拨";
+        };
         factor.TextChanged+=(_,_)=>Clear();
         copy.Click+=(_,_)=>CopyShopping(cart,status);
         button.Click+=async (_,_)=>await Calculate(false);
@@ -308,17 +333,20 @@ public partial class Shell
                 if(procure)
                 {
                     status.Text="正在合并材料需求…";
-                    var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct,dependencies,site));
+                    List<Transfer>? moves=transfer.IsChecked==true?[]:null;
+                    var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct,dependencies,site,moves));
+                    routes.ItemsSource=moves;
+                    toggle.IsEnabled=moves?.Count>0;
                     var total=Appraisal.Total(rows.Where(m=>m.Buy>0).Select(m=>m.Purchase).DefaultIfEmpty(0m));
                     cart.ItemsSource=rows;
                     copy.IsEnabled=rows.Any(m=>m.Buy>0);
                     status.Text=$"{jobs.Count} 张制造蓝图 · 需采购 {rows.Count(m=>m.Buy>0)} 种 · 旧库均价 "+
-                        (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+(dependencies?" · 已扣同所属方确定单产物":"")+" · 不含运费和安装费，未检查角色技能";
+                        (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+(dependencies?" · 已扣同所属方确定单产物":"")+(moves==null?"":$" · 拟调拨 {moves.Count} 项（含在用，请核实）")+" · 不含运费和安装费，未检查角色技能";
                     return;
                 }
                 var plan=await Task.Run(()=>Schedule.Build(file,jobs,dependencies,multiplier,deduct,site));
                 output.ItemsSource=plan;
-                status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考"+(dependencies?" · 已核对匹配工单供需，未核对外购与物流":"");
+                status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考"+(dependencies?" · 已核对匹配工单供需，未计拟调入、外购与物流":"");
             }
             catch(Exception ex){status.Text=ex.Message;}
             finally{actions.IsEnabled=input.IsEnabled=true;}

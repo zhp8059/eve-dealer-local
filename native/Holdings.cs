@@ -21,7 +21,12 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
-        using var cmd=db.CreateCommand();
+        return Read(tx);
+    }
+
+    internal static List<Holding> Read(SqliteTransaction tx)
+    {
+        using var cmd=tx.Connection!.CreateCommand();
         cmd.Transaction=tx;
         void Each(string sql,Action<SqliteDataReader> read)
         {

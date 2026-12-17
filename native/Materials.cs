@@ -7,10 +7,13 @@ using System.Windows.Data;
 
 namespace Dealer;
 
+internal record Transfer(string Owner,string Name,int Type,string From,long Destination,long Quantity);
+
 internal record Material(int Id,string Name,long Base,long Needed,decimal? Reference,long Stock=0)
 {
     public long Planned {get;init;}
-    public long Buy=>Needed-Stock-Planned;
+    public long Incoming {get;init;}
+    public long Buy=>Needed-Stock-Planned-Incoming;
     public decimal? Purchase=>Buy==0?0:Reference*Buy;
     public decimal? Value=>Reference*Needed;
 }
@@ -83,7 +86,7 @@ internal static partial class Materials
         return stock;
     }
 
-    internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock,bool useOutput=false,long? site=null)
+    internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock,bool useOutput=false,long? site=null,List<Transfer>? transfers=null)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
@@ -129,8 +132,27 @@ internal static partial class Materials
                     needs[key]=row with {Planned=Math.Min(row.Buy,supply[key])};
             }
         }
+        if(transfers!=null)
+        {
+            if(!useStock || site is not >0)throw new ArgumentException("调拨模拟需要指定库存目的地。");
+            var sources=Holding.Read(tx).Where(h=>h.Kind=="资产" && h.Qty>0 && h.Site>0 && h.Site!=site &&
+                needs.ContainsKey((h.Scope,h.Type)))
+                .GroupBy(h=>(h.Scope,h.Type,h.Site))
+                .Select(g=>(Asset:g.First(),Available:g.Sum(h=>h.Qty)))
+                .OrderByDescending(x=>x.Available).ThenBy(x=>x.Asset.Site);
+            foreach(var (asset,available) in sources)
+            {
+                var key=(asset.Scope,asset.Type);
+                var row=needs[key];
+                long take=Math.Min(row.Buy,available);
+                if(take==0)continue;
+                transfers.Add(new($"{asset.Owner} · {asset.Scope}",row.Name,row.Id,
+                    $"{asset.SiteName} #{asset.Site}",site.Value,take));
+                needs[key]=row with {Incoming=row.Incoming+take};
+            }
+        }
         return needs.Values.GroupBy(m=>m.Id).Select(g=>g.First() with
-            {Base=0,Needed=g.Sum(m=>m.Needed),Stock=g.Sum(m=>m.Stock),Planned=g.Sum(m=>m.Planned)}).OrderBy(m=>m.Id).ToList();
+            {Base=0,Needed=g.Sum(m=>m.Needed),Stock=g.Sum(m=>m.Stock),Planned=g.Sum(m=>m.Planned),Incoming=g.Sum(m=>m.Incoming)}).OrderBy(m=>m.Id).ToList();
     }
 
     static Batch Recipe(Microsoft.Data.Sqlite.SqliteTransaction tx,string file,int blueprint,int runs,int me,
