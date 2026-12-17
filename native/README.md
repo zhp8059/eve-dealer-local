@@ -1,4 +1,4 @@
-# EVE 工具集 · C# Preview 0.9.10
+# EVE 工具集 · C# Preview 0.9.11
 
 Windows x64 单文件预览，建议使用 Windows 10/11。双击 EVE-Dealer.exe 即可离线浏览内置物品。应用包含 .NET 10 桌面运行环境和图标包，使用 Windows 系统 SQLite。首次启动可能需要解压运行时。没有 Python 依赖。
 

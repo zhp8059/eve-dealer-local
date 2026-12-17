@@ -1,4 +1,4 @@
-# 1.0 验收跟踪 · 0.9.10
+# 1.0 验收跟踪 · 0.9.11
 
 当前结论为预览版。对照 desktop/navigation.py 的 GROUPS 与 native/Shell.xaml 导航。以下为功能差距，不能用版本号代替验收。
 

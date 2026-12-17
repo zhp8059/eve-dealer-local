@@ -50,6 +50,42 @@ internal sealed partial class Sync
         finally {File.Delete(temp);}
     }
 
+    internal sealed class StaticInsert : IDisposable
+    {
+        readonly SqliteCommand command;
+        readonly SqliteParameter[] parameters;
+        readonly string table;
+        int written;
+
+        internal StaticInsert(SqliteTransaction tx,string table,int count)
+        {
+            this.table=table;
+            command=tx.Connection!.CreateCommand();
+            command.Transaction=tx;
+            parameters=new SqliteParameter[count];
+            for(int i=0;i<count;i++)parameters[i]=command.Parameters.AddWithValue("$p"+i,0);
+            command.CommandText=$"INSERT INTO {table} VALUES("+string.Join(",",parameters.Select(p=>p.ParameterName))+")";
+            if(table=="activity_skills")command.CommandText+=" ON CONFLICT(blueprint_type_id,activity,skill_type_id) DO UPDATE SET level=max(level,excluded.level)";
+        }
+
+        internal void Add(params object?[] values)
+        {
+            if(values.Length!=parameters.Length)throw new InvalidDataException($"{table} 写入字段数不匹配");
+            try
+            {
+                for(int i=0;i<parameters.Length;i++)parameters[i].Value=values[i]??DBNull.Value;
+                command.ExecuteNonQuery();
+                written++;
+            }
+            catch(Exception ex)
+            {
+                throw new InvalidDataException($"SDE 表 {table} 第 {written+1} 条写入失败（ID {values[0]}） · {ex.Message}",ex);
+            }
+        }
+
+        public void Dispose()=>command.Dispose();
+    }
+
     void WriteStatic(string file,string temp,long build,Item[] items)
     {
         using var archive=ZipFile.OpenRead(file);
@@ -79,42 +115,37 @@ internal sealed partial class Sync
         cmd.Parameters.AddWithValue("$blob",buffer.ToArray());
         cmd.ExecuteNonQuery();
 
-        SqliteCommand Insert(string table,int count)
-        {
-            var q=db.CreateCommand();
-            q.Transaction=tx;
-            for(int i=0;i<count;i++)q.Parameters.AddWithValue("$p"+i,0);
-            q.CommandText=$"INSERT INTO {table} VALUES("+string.Join(",",Enumerable.Range(0,count).Select(i=>"$p"+i))+")";
-            if(table=="activity_skills")q.CommandText+=" ON CONFLICT(blueprint_type_id,activity,skill_type_id) DO UPDATE SET level=max(level,excluded.level)";
-            q.Prepare();
-            return q;
-        }
-        static void Add(SqliteCommand q,params object?[] values)
-        {
-            for(int i=0;i<values.Length;i++)q.Parameters[i].Value=values[i]??DBNull.Value;
-            q.ExecuteNonQuery();
-        }
+        StaticInsert Insert(string table,int count)=>new(tx,table,count);
         void Read(string name,Action<JsonElement> consume)
         {
             using var input=new StreamReader(archive.GetEntry(name)?.Open()??throw new InvalidDataException("缺少 "+name));
+            int number=0;
             while(input.ReadLine() is string line)
             {
                 stop.ThrowIfCancellationRequested();
-                using var d=JsonDocument.Parse(line);
-                consume(d.RootElement);
+                number++;
+                try
+                {
+                    using var d=JsonDocument.Parse(line);
+                    consume(d.RootElement);
+                }
+                catch(Exception ex) when(ex is not OperationCanceledException)
+                {
+                    throw new InvalidDataException($"{name} 第 {number} 行 · {ex.Message}",ex);
+                }
             }
         }
         report("写入物品名称");
         using var type=Insert("types",6);
-        foreach(var item in items){stop.ThrowIfCancellationRequested();Add(type,item.Id,item.Name,item.English,item.Portion,item.GroupId,item.CategoryId);}
+        foreach(var item in items){stop.ThrowIfCancellationRequested();type.Add(item.Id,item.Name,item.English,item.Portion,item.GroupId,item.CategoryId);}
         report("导入精炼产出");
         using var randomRefining=Insert("random_refining",1);
         using var refining=Insert("type_materials",3);
         Read("typeMaterials.jsonl",r=>{
             int id=r.GetProperty("_key").GetInt32();
-            if(r.TryGetProperty("randomizedMaterials",out _)){Add(randomRefining,id);return;}
+            if(r.TryGetProperty("randomizedMaterials",out _)){randomRefining.Add(id);return;}
             foreach(var product in r.GetProperty("materials").EnumerateArray())
-                Add(refining,id,product.GetProperty("materialTypeID").GetInt32(),product.GetProperty("quantity").GetInt64());
+                refining.Add(id,product.GetProperty("materialTypeID").GetInt32(),product.GetProperty("quantity").GetInt64());
         });
         report("导入工业配方、工时与技能");
         using var job=Insert("blueprint_activities",3);
@@ -125,14 +156,14 @@ internal sealed partial class Sync
             int id=r.GetProperty("_key").GetInt32();
             foreach(var a in r.GetProperty("activities").EnumerateObject())
             {
-                Add(job,id,a.Name,a.Value.TryGetProperty("time",out var time)?time.GetInt64():0);
+                job.Add(id,a.Name,a.Value.TryGetProperty("time",out var time)?time.GetInt64():0);
                 if(a.Value.TryGetProperty("materials",out var m))
-                    foreach(var v in m.EnumerateArray())Add(mat,id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("quantity").GetInt64());
+                    foreach(var v in m.EnumerateArray())mat.Add(id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("quantity").GetInt64());
                 if(a.Value.TryGetProperty("products",out var p))
-                    foreach(var v in p.EnumerateArray())Add(output,id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("quantity").GetInt64(),
+                    foreach(var v in p.EnumerateArray())output.Add(id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("quantity").GetInt64(),
                         v.TryGetProperty("probability",out var prob)?prob.GetDouble():null);
                 if(a.Value.TryGetProperty("skills",out var s))
-                    foreach(var v in s.EnumerateArray())Add(skill,id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("level").GetInt32());
+                    foreach(var v in s.EnumerateArray())skill.Add(id,a.Name,v.GetProperty("typeID").GetInt32(),v.GetProperty("level").GetInt32());
             }
         });
         report("导入星系与星门");
@@ -142,10 +173,10 @@ internal sealed partial class Sync
             int id=r.GetProperty("_key").GetInt32();
             var names=r.GetProperty("name");
             string? en=names.TryGetProperty("en",out var english)?english.GetString():null;
-            Add(system,id,names.TryGetProperty("zh",out var zh)?zh.GetString():en,en,
+            system.Add(id,names.TryGetProperty("zh",out var zh)?zh.GetString():en,en,
                 r.TryGetProperty("securityStatus",out var sec)?sec.GetDouble():null);
         });
-        Read("mapStargates.jsonl",r=>Add(gate,r.GetProperty("solarSystemID").GetInt32(),r.GetProperty("destination").GetProperty("solarSystemID").GetInt32()));
+        Read("mapStargates.jsonl",r=>gate.Add(r.GetProperty("solarSystemID").GetInt32(),r.GetProperty("destination").GetProperty("solarSystemID").GetInt32()));
         cmd.CommandText="""
             SELECT (SELECT count(*) FROM gates)>=10000 AND (SELECT count(*) FROM solar_systems)>=5000
               AND (SELECT count(*) FROM blueprint_activities WHERE activity='manufacturing')>=4000

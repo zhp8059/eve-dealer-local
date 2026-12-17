@@ -57,6 +57,28 @@ internal static class Checks
                 Require(item.Matches("TRIT") && item.Matches("34") && item.Matches("三钛"),"search");
                 if(args.Length>2)
                 {
+                    using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:"))
+                    {
+                        db.Open();
+                        using var query=db.CreateCommand();
+                        query.CommandText="CREATE TABLE sample(id INTEGER PRIMARY KEY,value TEXT)";
+                        query.ExecuteNonQuery();
+                        using var tx=db.BeginTransaction();
+                        using var insert=new Sync.StaticInsert(tx,"sample",2);
+                        insert.Add(1,"first");
+                        insert.Add(2,null);
+                        query.Transaction=tx;
+                        query.CommandText="SELECT count(*) FROM sample WHERE value IS NULL";
+                        Require((long)query.ExecuteScalar()! ==1,"clear previous parameter");
+                        bool failed=false;
+                        try{insert.Add(2,"duplicate");}
+                        catch(System.IO.InvalidDataException ex){failed=ex.Message.Contains("sample 第 3 条") && ex.InnerException is Microsoft.Data.Sqlite.SqliteException;}
+                        Require(failed,"identify failed insert");
+                        tx.Rollback();
+                        query.Transaction=null;
+                        query.CommandText="SELECT count(*) FROM sample";
+                        Require((long)query.ExecuteScalar()! ==0,"failed transaction rollback");
+                    }
                     var svc=new Sync(_=>{},CancellationToken.None);
                     string target=System.IO.Path.GetTempFileName();
                     Item[] types;
