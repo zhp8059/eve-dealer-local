@@ -373,6 +373,10 @@ internal static class Checks
                         Require(repeatedCopy,"duplicate purchase blueprint");
                         var levels=Refining.Pilots(file);
                         Require(levels["A · 1"][3380]==5 && levels["B · 2"][3380]==3,"pilot refining profiles");
+                        var compared=SkillDifference.Compare(levels["A · 1"],levels["B · 2"],[]);
+                        Require(compared.Single(x=>x.Id==3380).Gap==-2 && compared.Single(x=>x.Id==3387).Gap==null,"skill differences");
+                        Require(SkillDifference.Compare(new(){[1]=0},new(){[1]=3},[new(1,"示例","Example","",0)]).Single()
+                            is {Gap:3,Name:"示例"},"known zero level");
                         var plan=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(second,1,1)]);
                         Require(plan[0].Finish.TotalSeconds==4963 && plan[1].Finish.TotalSeconds==4080 &&
                             plan[1].Start==TimeSpan.Zero && plan[1].Pilot=="A #1" &&
@@ -502,6 +506,21 @@ internal static class Checks
                 }
                 var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
                 w.Show();
+                var skillPreview=w.SkillWindow(w,new(){["A · 1"]=new(){[3380]=5,[3387]=1},["B · 2"]=new(){[3380]=3}},"A · 1");
+                skillPreview.Opacity=0;
+                skillPreview.ShowInTaskbar=false;
+                skillPreview.Width=680;
+                skillPreview.Height=460;
+                skillPreview.Show();
+                var skillBody=(System.Windows.Controls.DockPanel)skillPreview.Content;
+                var skillBar=(System.Windows.Controls.WrapPanel)skillBody.Children[0];
+                var skillGrid=(System.Windows.Controls.DataGrid)skillBody.Children[^1];
+                Require(skillGrid.Items.Count==2 && skillGrid.Items[0] is SkillDifference {Gap:-2},"skill window");
+                ((System.Windows.Controls.TextBox)skillBar.Children[5]).Text="3387";
+                Require(skillGrid.Items.Count==1 && skillGrid.Items[0] is SkillDifference {Left:1,Right:null},"skill filter");
+                ((System.Windows.Controls.ComboBox)skillBar.Children[1]).SelectedIndex=1;
+                Require(skillGrid.Items.Count==0,"skill switch");
+                skillPreview.Close();
                 if(ops!=null)
                 {
                     var routeFile=System.IO.Path.Combine(System.IO.Path.GetTempPath(),System.IO.Path.GetRandomFileName());

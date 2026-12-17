@@ -7,6 +7,22 @@ using System.Windows.Data;
 
 namespace Dealer;
 
+internal record SkillDifference(int Id,string Name,string English,int? Left,int? Right)
+{
+    public int? Gap=>Right-Left;
+
+    internal static List<SkillDifference> Compare(Dictionary<int,int> left,Dictionary<int,int> right,IEnumerable<Item> items)
+    {
+        var ids=left.Keys.Union(right.Keys).ToHashSet();
+        var names=items.Where(x=>ids.Contains(x.Id)).ToDictionary(x=>x.Id);
+        return ids.Order().Select(id=>{
+            names.TryGetValue(id,out var item);
+            return new SkillDifference(id,item?.Name??$"技能 #{id}",item?.English??"",
+                left.TryGetValue(id,out int a)?a:null,right.TryGetValue(id,out int b)?b:null);
+        }).ToList();
+    }
+}
+
 internal record Character(long Id,string Name,string Corporation,long Assets,long Blueprints,string? Scopes)
 {
     internal static readonly (string Label,string Scope)[] Permissions=[
@@ -53,6 +69,65 @@ internal record Character(long Id,string Name,string Corporation,long Assets,lon
 
 public partial class Shell
 {
+    internal Window SkillWindow(Window owner,Dictionary<string,Dictionary<int,int>> pilots,string first)
+    {
+        var body=new DockPanel{Margin=new Thickness(14)};
+        var win=new Window{Owner=owner,Title="技能对比 · 旧库快照",Content=body,Background=Background,Foreground=Foreground,
+            FontFamily=FontFamily,FontSize=14,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            Width=Math.Min(900,SystemParameters.WorkArea.Width),Height=Math.Min(580,SystemParameters.WorkArea.Height)};
+        var bar=new WrapPanel();
+        DockPanel.SetDock(bar,Dock.Top);
+        body.Children.Add(bar);
+        var names=pilots.Keys.ToArray();
+        ComboBox Pick(string label,string selected)
+        {
+            bar.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center});
+            var box=new ComboBox{ItemsSource=names,SelectedItem=selected,Width=190,Margin=new Thickness(5),IsSynchronizedWithCurrentItem=false};
+            bar.Children.Add(box);
+            return box;
+        }
+        var left=Pick("甲",first);
+        var right=Pick("乙",names.FirstOrDefault(n=>n!=first)??first);
+        bar.Children.Add(new TextBlock{Text="搜索",VerticalAlignment=VerticalAlignment.Center});
+        var query=new TextBox{Width=135,Padding=new Thickness(4),Margin=new Thickness(5),ToolTip="中英文技能名或 ID"};
+        bar.Children.Add(query);
+        var different=new CheckBox{Content="仅差异或缺失",Foreground=Foreground,VerticalAlignment=VerticalAlignment.Center};
+        bar.Children.Add(different);
+        var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)};
+        DockPanel.SetDock(note,Dock.Top);
+        body.Children.Add(note);
+        var grid=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,HeadersVisibility=DataGridHeadersVisibility.Column,
+            Background=Table.Background,Foreground=Table.Foreground,RowBackground=Table.RowBackground,
+            AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
+            ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
+        foreach(var (label,key,width) in new[]{("技能","Name",200),("英文","English",220),("技能 ID","Id",100),
+            ("甲","Left",85),("乙","Right",85),("乙减甲","Gap",90)})
+            grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key){TargetNullValue=key=="Gap"?"—":"未记录"}});
+        body.Children.Add(grid);
+        List<SkillDifference> all=[];
+        void Filter()
+        {
+            string q=query.Text.Trim();
+            var shown=all.Where(x=>(different.IsChecked!=true||x.Gap!=0) && (q.Length==0||x.Id.ToString()==q||
+                x.Name.Contains(q,StringComparison.OrdinalIgnoreCase)||x.English.Contains(q,StringComparison.OrdinalIgnoreCase))).ToList();
+            grid.ItemsSource=shown;
+            note.Text=$"显示 {shown.Count} / {all.Count} 项 · "+(all.Count==0?"暂无技能记录。":
+                "手工等级优先。未记录的技能不计算等级差，双方都未记录的技能不显示。");
+        }
+        void Refresh()
+        {
+            if(left.SelectedItem is not string a || right.SelectedItem is not string b)return;
+            all=SkillDifference.Compare(pilots[a],pilots[b],items);
+            Filter();
+        }
+        left.SelectionChanged+=(_,_)=>Refresh();
+        right.SelectionChanged+=(_,_)=>Refresh();
+        query.TextChanged+=(_,_)=>Filter();
+        different.Click+=(_,_)=>Filter();
+        Refresh();
+        return win;
+    }
+
     async void ShowCharacters(object sender,RoutedEventArgs e)
     {
         var file=ChooseLegacy();
@@ -84,6 +159,23 @@ public partial class Shell
                 table.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(key),Width=width});
             DockPanel.SetDock(table,Dock.Top);
             panel.Children.Add(table);
+            var compare=new Button{Content="查看与对比技能",Padding=new Thickness(6),IsEnabled=rows.Count>0};
+            DockPanel.SetDock(compare,Dock.Top);
+            panel.Children.Add(compare);
+            compare.Click+=async (_,_)=>{
+                if(table.SelectedItem is not Character selected)return;
+                compare.IsEnabled=false;
+                try
+                {
+                    var pilots=await Task.Run(()=>Refining.Pilots(file));
+                    if(!win.IsVisible)return;
+                    string first=$"{selected.Name} · {selected.Id}";
+                    if(!pilots.ContainsKey(first))throw new InvalidOperationException("角色已变更，请重新打开角色管理。");
+                    SkillWindow(win,pilots,first).ShowDialog();
+                }
+                catch(Exception ex){if(win.IsVisible)note.Text="无法读取技能档案 · "+ex.Message;}
+                finally{compare.IsEnabled=true;}
+            };
             var details=new TextBox{IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
                 Margin=new Thickness(0,12,0,0),Background=Table.Background,Foreground=Table.Foreground,Padding=new Thickness(12)};
             panel.Children.Add(details);
