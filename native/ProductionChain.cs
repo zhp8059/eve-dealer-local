@@ -12,6 +12,14 @@ internal record ComponentCost(string Name,int Blueprint,string Activity,long Nee
 }
 internal record Chain(List<ComponentCost> Steps,List<Material> Purchases,decimal? Direct,string Source)
 {
+    internal IEnumerable<(Material Input,string Source)> Dependencies(ComponentCost job)
+    {
+        var producers=Steps.ToDictionary(s=>s.Product);
+        foreach(var input in job.Inputs)
+            yield return (input,producers.TryGetValue(input.Id,out var previous)
+                ?$"{previous.Activity} · 蓝图 {previous.Blueprint}":"采购");
+    }
+
     internal decimal Installation=>Steps.Sum(s=>s.Fee);
     internal decimal? Cost=>Appraisal.Total(Purchases.Select(m=>m.Value))+Installation;
 
@@ -173,6 +181,30 @@ public partial class Shell
         };
         var cart=Section("底层采购 · 已合并相同材料",chain.Purchases.ToArray(),("材料","Name",250,null),("类型 ID","Id",100,null),
             ("数量","Needed",140,"N0"),("均价","Reference",150,"N2"),("金额 ISK","Value",180,"N2"));
+        var dependencies=new CheckBox{Content="查看直接依赖",Foreground=Foreground,IsEnabled=false,
+            Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        bar.Children.Add(dependencies);
+        var group=(GroupBox)area.Children[1];
+        var originalTitle=group.Header;
+        var inputs=new DataGridTextColumn{Header="来源",Binding=new Binding("Source"),Width=185,Visibility=Visibility.Collapsed};
+        cart.Columns.Insert(1,inputs);
+        void RefreshInputs()
+        {
+            dependencies.IsEnabled=steps.SelectedItem!=null || dependencies.IsChecked==true;
+            bool active=dependencies.IsChecked==true;
+            copy.IsEnabled=!active;
+            inputs.Visibility=active?Visibility.Visible:Visibility.Collapsed;
+            cart.Columns[^1].Visibility=cart.Columns[^2].Visibility=active?Visibility.Collapsed:Visibility.Visible;
+            group.Header=originalTitle;
+            if(!active){cart.ItemsSource=chain.Purchases;return;}
+            cart.ItemsSource=null;
+            group.Header="请选择中间件";
+            if(steps.SelectedItem is not ComponentCost job)return;
+            group.Header=$"直接依赖 · 蓝图 {job.Blueprint} · 本工单用量";
+            cart.ItemsSource=chain.Dependencies(job).Select(x=>new {x.Input.Name,x.Input.Id,x.Input.Needed,x.Source}).ToArray();
+        }
+        dependencies.Click+=(_,_)=>RefreshInputs();
+        steps.SelectionChanged+=(_,_)=>RefreshInputs();
         copy.Click+=(_,_)=>CopyShopping(cart,note);
         return win;
     }

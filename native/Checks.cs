@@ -297,6 +297,10 @@ internal static class Checks
                         Require(expanded.Steps.Count==2 && expanded.Steps[0].Runs==2 && expanded.Steps[1].Extra==1 &&
                             expanded.Purchases.Single().Needed==7 && expanded.Cost==14 && expanded.Direct==50 &&
                             Math.Abs(expanded.Steps[1].Make!.Value-14m/6)<0.00001m,"make vs buy");
+                        var deps=expanded.Dependencies(expanded.Steps[1]).ToList();
+                        Require(deps.Single(x=>x.Input.Id==4).Source=="反应 · 蓝图 11" &&
+                            deps.Single(x=>x.Input.Id==4).Input.Needed==6 &&
+                            deps.Single(x=>x.Input.Id==5).Source=="采购","direct production dependencies");
                         var charged=expanded.Reprice(4,4).Reprice(1,6);
                         Require(charged.Cost==24 && charged.Installation==10 && charged.Steps[0].Make==2 &&
                             charged.Steps[1].Make==4 && charged.Direct==50 && expanded.Cost==14,"chain fees once");
@@ -513,6 +517,14 @@ internal static class Checks
                         var controls=(System.Windows.Controls.WrapPanel)((System.Windows.Controls.DockPanel)preview.Content).Children[2];
                         var jobsGrid=(System.Windows.Controls.DataGrid)((System.Windows.Controls.GroupBox)sections.Children[0]).Content;
                         jobsGrid.SelectedIndex=0;
+                        var toggle=(System.Windows.Controls.CheckBox)controls.Children[3];
+                        var lower=(System.Windows.Controls.DataGrid)((System.Windows.Controls.GroupBox)sections.Children[1]).Content;
+                        toggle.IsChecked=true;
+                        toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        Require(lower.Items.Count==sampleChain.Steps[0].Inputs.Count,"show inputs");
+                        toggle.IsChecked=false;
+                        toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        Require(lower.Items.Count==sampleChain.Purchases.Count,"restore shopping");
                         ((System.Windows.Controls.TextBox)controls.Children[1]).Text="12.75";
                         ((System.Windows.Controls.Button)controls.Children[2]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                         Require(jobsGrid.SelectedItem is ComponentCost { Fee:12.75m } && controls.ActualHeight>0,"edit fee in small window");
