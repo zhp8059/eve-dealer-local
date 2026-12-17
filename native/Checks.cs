@@ -99,8 +99,20 @@ internal static class Checks
                                 INSERT INTO stations VALUES(6,'四号站',9);
                                 CREATE TABLE structures(structure_id,name,solar_system_id);
                                 CREATE TABLE corp_structures(structure_id,name,solar_system_id);
+                                CREATE TABLE character_profiles(character_id,auto_skills,skills);
+                                INSERT INTO character_profiles VALUES(1,0,'{"3380":5,"3388":5}'),(2,1,'{"3387":1}');
+                                CREATE TABLE kv(k,v);
+                                INSERT INTO kv VALUES('skills:2','{"levels":{"3380":3}}');
+                                CREATE TABLE blueprint_activities(blueprint_type_id,activity,time);
+                                INSERT INTO blueprint_activities VALUES(2,'manufacturing',6000);
+                                CREATE TABLE activity_skills(blueprint_type_id,activity,skill_type_id,level);
+                                INSERT INTO activity_skills VALUES(2,'manufacturing',3380,3);
                                 CREATE TABLE industry_jobs(scope,blueprint_id,activity,status);
                                 INSERT INTO industry_jobs VALUES('char:1',30,'制造','active');
+                                ALTER TABLE industry_jobs ADD COLUMN installer_id;
+                                ALTER TABLE industry_jobs ADD COLUMN job_id;
+                                ALTER TABLE industry_jobs ADD COLUMN activity_id;
+                                UPDATE industry_jobs SET installer_id=2,job_id=1,activity_id=1;
                                 INSERT INTO assets VALUES('char:1',10,1,1,11,'内',0),('char:1',11,1,1,6,'外',0),
                                     ('char:2',10,1,1,77,'仓',0),('corp:1',10,1,1,10,'循环',0);
                                 INSERT INTO blueprints VALUES('char:1',30,2,-1,10,20,-1,10,'库',0),
@@ -128,6 +140,28 @@ internal static class Checks
                         try{Materials.Read(file,2,1,10,1,false,original);}
                         catch(InvalidOperationException ex){blocked=ex.Message.Contains("未交付");}
                         Require(blocked,"occupied blueprint");
+                        using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString()))
+                        {
+                            db.Open();
+                            using var cmd=db.CreateCommand();
+                            cmd.CommandText="""
+                                INSERT INTO blueprints VALUES('corp:1',50,2,-1,0,0,-1,6,'库',0),
+                                    ('char:2',51,2,-1,0,0,-1,6,'库',0);
+                                """;
+                            cmd.ExecuteNonQuery();
+                        }
+                        var corp=available with {Scope="corp:1",Id=50};
+                        var second=available with {Id=51};
+                        var plan=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(second,1,1)]);
+                        Require(plan[0].Finish.TotalSeconds==4963 && plan[1].Finish.TotalSeconds==4080 &&
+                            plan[1].Start==TimeSpan.Zero && plan[1].Pilot=="A #1" &&
+                            plan[2].Start==plan[0].Finish,"parallel skills and busy slots");
+                        bool excess=false;
+                        try{Schedule.Build(file,[new(available,5,1),new(available,3,1)]);}
+                        catch(InvalidOperationException ex){excess=ex.Message.Contains("流程不足");}
+                        Require(excess,"cumulative runs");
+                        var repeated=Schedule.Build(file,[new(corp,1,1),new(corp,1,1)]);
+                        Require(repeated[1].Start>=repeated[0].Finish,"blueprint overlap");
                         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                         svc.Save(file,1,now,1,new(){[1]=new(34,false,1,5,1)});
                         svc.Save(file,2,now,1,new(){[2]=new(34,true,5,5,1)});
@@ -151,6 +185,11 @@ internal static class Checks
                     var filter=(System.Windows.Controls.WrapPanel)panel.Children[0];
                     ((System.Windows.Controls.ComboBox)filter.Children[0]).SelectedIndex=4;
                     Require(table.Items.Count==4,"inventory");
+                    var scheduling=w.ScheduleWindow(inventory,"",[holdings.First()]);
+                    scheduling.ShowInTaskbar=false;
+                    scheduling.Opacity=0;
+                    scheduling.Show();
+                    scheduling.Close();
                     inventory.Close();
                 }
                 await w.LoadData(null);

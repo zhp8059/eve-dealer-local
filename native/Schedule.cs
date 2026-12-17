@@ -1,0 +1,199 @@
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+
+namespace Dealer;
+
+internal record Work(Holding Blueprint,int Runs,decimal Facility);
+internal record Planned(string Pilot,int Slot,string Name,long Id,int Runs,TimeSpan Start,TimeSpan Finish)
+{
+    public TimeSpan Duration=>Finish-Start;
+}
+
+internal static class Schedule
+{
+    sealed record Pilot(long Id,string Name,long Corp,Dictionary<int,int> Skills,long[] Free);
+
+    static Dictionary<int,int> Levels(string cache,string profile,bool automatic)
+    {
+        Dictionary<int,int> result=[];
+        void Merge(JsonElement obj)
+        {
+            if(obj.ValueKind!=JsonValueKind.Object)return;
+            foreach(var prop in obj.EnumerateObject())
+                if(int.TryParse(prop.Name,out int id)&&int.TryParse(prop.Value.ToString(),out int level))
+                    result[id]=Math.Clamp(level,0,5);
+        }
+        if(automatic)
+        {
+            using var doc=JsonDocument.Parse(cache);
+            if(doc.RootElement.TryGetProperty("levels",out var levels))Merge(levels);
+        }
+        using var manual=JsonDocument.Parse(profile);
+        Merge(manual.RootElement);
+        return result;
+    }
+
+    internal static List<Planned> Build(string file,IEnumerable<Work> orders)
+    {
+        using var db=Data.Open(file);
+        using var tx=db.BeginTransaction(deferred:true);
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="""
+            SELECT c.character_id,c.name,coalesce(c.corporation_id,0),coalesce(p.auto_skills,1),
+            coalesce(p.skills,'{}'),coalesce(k.v,'{}'),
+            (SELECT count(distinct job_id) FROM industry_jobs WHERE installer_id=c.character_id
+             AND status IN ('active','paused') AND activity_id=1)
+            FROM characters c LEFT JOIN character_profiles p ON p.character_id=c.character_id
+            LEFT JOIN kv k ON k.k='skills:'||c.character_id ORDER BY c.character_id
+            """;
+        List<Pilot> pilots=[];
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())
+            {
+                var skills=Levels(r.GetString(5),r.GetString(4),r.GetBoolean(3));
+                int slots=1+skills.GetValueOrDefault(3387)+skills.GetValueOrDefault(24625)-r.GetInt32(6);
+                pilots.Add(new(r.GetInt64(0),r.GetString(1),r.GetInt64(2),skills,new long[Math.Max(slots,0)]));
+            }
+
+        Dictionary<(string,long),(long Used,long Free)> instances=[];
+        List<Planned> plan=[];
+        foreach(var order in orders)
+        {
+            var (bp,runs,factor)=order;
+            string label=$"{bp.Name} #{bp.Id}";
+            if(runs<=0 || factor is <=0 or >10)throw new ArgumentException("流程须为正整数，设施时间倍率须大于零且不超过 10。");
+            var key=(bp.Scope,bp.Id);
+            var (used,ready)=instances.GetValueOrDefault(key);
+            cmd.Parameters.Clear();
+            cmd.Parameters.AddWithValue("$scope",bp.Scope);
+            cmd.Parameters.AddWithValue("$id",bp.Id);
+            cmd.Parameters.AddWithValue("$type",bp.Type);
+            cmd.CommandText="""
+                SELECT b.quantity,b.runs,b.time_efficiency,a.time,
+                EXISTS(SELECT 1 FROM industry_jobs j WHERE j.scope=b.scope AND j.blueprint_id=b.item_id
+                       AND j.status IN ('active','ready','paused'))
+                FROM blueprints b JOIN blueprint_activities a ON a.blueprint_type_id=b.type_id AND a.activity='manufacturing'
+                WHERE b.scope=$scope AND b.item_id=$id AND b.type_id=$type
+                """;
+            decimal seconds;
+            using(var r=cmd.ExecuteReader())
+            {
+                if(!r.Read())throw new InvalidOperationException(label+" 蓝图已变更或没有制造配方");
+                if(r.GetBoolean(4))throw new InvalidOperationException(label+" 有未交付项目");
+                long qty=r.IsDBNull(0)?0:r.GetInt64(0);
+                long left=r.IsDBNull(1)?-1:r.GetInt64(1);
+                if(qty==-2||left>=0)
+                {
+                    if(used+runs>left)throw new InvalidOperationException(label+" 拷贝流程不足或未知");
+                }
+                else if(qty!=-1&&qty<=0)throw new InvalidOperationException(label+" 蓝图类型未知");
+                if(r.IsDBNull(2)||r.GetInt32(2) is <0 or >20||r.IsDBNull(3)||r.GetInt64(3)<=0)
+                    throw new InvalidOperationException(label+" 缺少有效 TE 或工时");
+                seconds=(decimal)r.GetInt64(3)*runs*(1-r.GetInt32(2)/100m)*factor;
+            }
+            cmd.CommandText="SELECT skill_type_id,level FROM activity_skills WHERE blueprint_type_id=$type AND activity='manufacturing'";
+            List<(int Id,int Level)> requirements=[];
+            using(var r=cmd.ExecuteReader())
+                while(r.Read())requirements.Add((r.GetInt32(0),r.GetInt32(1)));
+            Pilot? chosen=null;
+            long start=0,end=long.MaxValue;
+            int slot=0;
+            List<string> reasons=[];
+            foreach(var pilot in pilots)
+            {
+                if(bp.Scope!=$"char:{pilot.Id}" && !(pilot.Corp>0&&bp.Scope==$"corp:{pilot.Corp}"))continue;
+                var skills=pilot.Skills;
+                var missing=requirements.Where(s=>skills.GetValueOrDefault(s.Id)<s.Level).Select(s=>$"{s.Id} 需 {s.Level} 级").ToArray();
+                if(missing.Length>0){reasons.Add(pilot.Name+" 技能不足或未同步 "+string.Join("、",missing));continue;}
+                if(pilot.Free.Length==0){reasons.Add(pilot.Name+" 无空闲制造槽");continue;}
+                long free=pilot.Free.Min();
+                long from=Math.Max(free,ready);
+                decimal duration=seconds*(1-.04m*skills.GetValueOrDefault(3380))*(1-.03m*skills.GetValueOrDefault(3388));
+                long finish=checked(from+Math.Max(1,(long)decimal.Round(duration)));
+                if(finish>=end)continue;
+                chosen=pilot;
+                slot=Array.IndexOf(pilot.Free,free);
+                start=from;
+                end=finish;
+            }
+            if(chosen==null)throw new InvalidOperationException(label+" · "+(reasons.Count==0?"未找到所属角色或军团成员":string.Join(" / ",reasons)));
+            chosen.Free[slot]=end;
+            instances[key]=(used+runs,end);
+            plan.Add(new($"{chosen.Name} #{chosen.Id}",slot+1,bp.Name,bp.Id,runs,TimeSpan.FromSeconds(start),TimeSpan.FromSeconds(end)));
+        }
+        return plan;
+    }
+}
+
+public partial class Shell
+{
+    internal Window ScheduleWindow(Window owner,string file,List<Holding> selected)
+    {
+        var panel=new DockPanel{Margin=new Thickness(16)};
+        var win=new Window{Owner=owner,Title="制造排程 · 本地模拟",Content=panel,Background=Background,Foreground=Foreground,
+            FontFamily=FontFamily,FontSize=14,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            Width=Math.Min(1080,SystemParameters.WorkArea.Width),Height=Math.Min(660,SystemParameters.WorkArea.Height)};
+        var note=new TextBlock{Text="按列表顺序安排，双击流程或设施时间倍率可修改。时间从零开始，按天.时:分:秒显示。仅使用缓存空闲槽，未检查材料与军团职位。",TextWrapping=TextWrapping.Wrap};
+        DockPanel.SetDock(note,Dock.Top);
+        panel.Children.Add(note);
+        var button=new Button{Content="计算制造排程",Padding=new Thickness(8),Margin=new Thickness(0,8,0,8)};
+        DockPanel.SetDock(button,Dock.Top);
+        panel.Children.Add(button);
+        var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
+        DockPanel.SetDock(status,Dock.Bottom);
+        panel.Children.Add(status);
+        DataGrid GridOf(params (string Label,string Key,int Width)[] cols)
+        {
+            var grid=new DataGrid{AutoGenerateColumns=false,CanUserAddRows=false,CanUserDeleteRows=false,
+                RowHeight=Table.RowHeight,Background=Table.Background,Foreground=Table.Foreground,RowBackground=Table.RowBackground,
+                AlternatingRowBackground=Table.AlternatingRowBackground,HeadersVisibility=DataGridHeadersVisibility.Column,
+                ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
+            foreach(var (label,key,width) in cols)
+                grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key),
+                    IsReadOnly=key!="CountText"&&key!="FactorText"});
+            panel.Children.Add(grid);
+            return grid;
+        }
+        var input=GridOf(("蓝图","Blueprint.Name",230),("所属","Blueprint.Owner",150),("实例","Blueprint.Id",160),
+            ("剩余","Blueprint.Remaining",100),("流程","CountText",100),("设施时间倍率","FactorText",150));
+        DockPanel.SetDock(input,Dock.Top);
+        win.SizeChanged+=(_,_)=>input.Height=Math.Max(70,win.ActualHeight*.32);
+        input.ItemsSource=selected.Select(h=>new ScheduleInput(h)).ToList();
+        var output=GridOf(("角色","Pilot",180),("槽","Slot",55),("蓝图","Name",175),("实例","Id",150),
+            ("流程","Runs",70),("开始","Start",115),("完成","Finish",115),("工时","Duration",115));
+        input.BeginningEdit+=(_,_)=>{output.ItemsSource=null;status.Text="修改后请重新计算";};
+        input.Sorting+=(_,_)=>{output.ItemsSource=null;status.Text="排序后请重新计算";};
+        button.Click+=async (_,_)=>{
+            input.CommitEdit(DataGridEditingUnit.Cell,true);
+            input.CommitEdit(DataGridEditingUnit.Row,true);
+            button.IsEnabled=input.IsEnabled=false;
+            output.ItemsSource=null;
+            status.Text="正在检查技能、槽位及蓝图…";
+            try
+            {
+                var jobs=input.Items.Cast<ScheduleInput>().Select(x=>x.Job()).ToList();
+                var plan=await Task.Run(()=>Schedule.Build(file,jobs));
+                output.ItemsSource=plan;
+                status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考";
+            }
+            catch(Exception ex){status.Text=ex.Message;}
+            finally{button.IsEnabled=input.IsEnabled=true;}
+        };
+        return win;
+    }
+    internal sealed class ScheduleInput(Holding bp)
+    {
+        public Holding Blueprint=>bp;
+        public string CountText{get;set;}="1";
+        public string FactorText{get;set;}="1";
+        internal Work Job()
+        {
+            if(!int.TryParse(CountText,out int n)||!decimal.TryParse(FactorText,System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture,out decimal f))throw new ArgumentException("请填写整数流程和有效倍率，小数请用英文句点。");
+            return new(bp,n,f);
+        }
+    }
+}

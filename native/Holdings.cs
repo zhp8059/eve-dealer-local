@@ -152,6 +152,15 @@ public partial class Shell
         calculate.Click+=(_,_)=>{
             if(file!=null && grid.SelectedItem is Holding selected) MaterialWindow(win,file,selected).ShowDialog();
         };
+        var schedule=new Button{Content="排程所选蓝图",Padding=new Thickness(8),Margin=new Thickness(6,0,0,0)};
+        filters.Children.Add(schedule);
+        schedule.Click+=(_,_)=>{
+            if(file==null)return;
+            var chosen=grid.SelectedItems.Cast<Holding>().ToList();
+            if(chosen.Count==0||chosen.Any(h=>h.Kind is not ("原图 BPO" or "拷贝 BPC")))
+            {summary.Text="请用 Ctrl 或 Shift 选择一张或多张实物蓝图。";return;}
+            ScheduleWindow(win,file,chosen).ShowDialog();
+        };
         void Apply()
         {
             timer.Stop();
