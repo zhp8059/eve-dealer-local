@@ -96,13 +96,16 @@ internal static class Data
         using (var r = cmd.ExecuteReader())
             while (r.Read()) { stamps[r.GetInt32(0)] = r.GetInt64(1); counts[r.GetInt32(0)] = r.GetInt64(2); }
         if (stamps.Count != 2) return new([], "缺少双站快照，请先同步所选路线，再重新计算。");
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if(stamps.Values.Any(t=>t<=0 || t>now))
+            return new([], "快照时间异常，请检查系统时钟并重新同步。");
         var first = DateTimeOffset.FromUnixTimeSeconds(stamps[a]).ToLocalTime();
         var last = DateTimeOffset.FromUnixTimeSeconds(stamps[b]).ToLocalTime();
-        bool stale = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - stamps.Values.Min() > 900;
+        bool stale = now - stamps.Values.Min() > 900;
         string status = $"{first:yyyy-MM-dd HH:mm} → {last:yyyy-MM-dd HH:mm}";
         if (Math.Abs((last-first).TotalMinutes)>5) status += " · 采集相差超过 5 分钟";
-        if(strategy!=0 && (stale || stamps.Values.Max()>DateTimeOffset.UtcNow.ToUnixTimeSeconds() || Math.Abs((last-first).TotalMinutes)>5))
-            return new([],status+" · 报价过期、时间异常或两站不同步，请同步后再装货");
+        if(strategy!=0 && (stale || Math.Abs((last-first).TotalMinutes)>5))
+            return new([],status+" · 报价过期或两站不同步，请同步后再装货");
         if (stale && !old) return new([], status + " · 已过期，勾选历史回放后重新计算");
         if (stale) status = "已过期 · 仅供回放   " + status;
         Dictionary<int,List<Order>> Book(int region, bool buy)

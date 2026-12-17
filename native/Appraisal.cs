@@ -148,9 +148,11 @@ internal record Appraisal(List<Valuation> Rows,string Source,decimal? Refined=nu
             cmd.Parameters.AddWithValue("$region",region);
             cmd.CommandText="SELECT stamp FROM hub_sync WHERE region=$region AND orders>0 AND orders=(SELECT count(*) FROM hub_orders WHERE region=$region)";
             if(cmd.ExecuteScalar() is not long time)return costs;
-            var age=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-time;
+            long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(time<=0 || time>now){stamp="快照时间异常，请检查系统时钟并重新同步";return costs;}
+            var age=now-time;
             stamp=DateTimeOffset.FromUnixTimeSeconds(time).ToLocalTime().ToString("yyyy-MM-dd HH:mm")+
-                (age<0?" 时间异常":age>900?" 已过期":"");
+                (age>900?" 已过期":"");
             cmd.CommandText=$"""
                 SELECT price,qty,minimum FROM hub_orders WHERE region=$region AND buy={(buy?1:0)} AND type_id=$id
                 ORDER BY price {(buy?"DESC":"ASC")},minimum

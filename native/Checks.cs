@@ -739,6 +739,15 @@ internal static class Checks
                             depth.Origin.Asks[1].Cumulative==17 && depth.Outbound==3 && depth.Return==null &&
                             depth.Origin.Timestamp.Contains("过期") && depth.Risk.Contains("5 分钟"),"depth and timing");
                         Require(Depth.Read(file,34,"A",1,"B",55).Outbound==null,"no fabricated spread");
+                        foreach(long badStamp in new[]{0L,now+3600,long.MaxValue,long.MinValue})
+                        {
+                            svc.Save(file,55,badStamp,1,new(){[81]=new(34,true,5,5,1)});
+                            var scan=Data.Scan(file,[item],1,55,p,true,default);
+                            var quote=Appraisal.Calculate([item],"34 1",file,1,55,default);
+                            Require(scan.Deals.Count==0 && scan.Status.Contains("时间异常") &&
+                                quote.Rows.Single() is {Purchase:1,Sale:null} && quote.Source.Contains("时间异常") &&
+                                Depth.Read(file,34,"A",1,"B",55).Outbound==null,"invalid market timestamps isolated");
+                        }
                         var forecast=new ListingPlan(10,7,10);
                         Require(Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Count==0,"listing requires history");
                         var stamp=DateTime.UtcNow.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);

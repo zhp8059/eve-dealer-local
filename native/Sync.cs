@@ -22,7 +22,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         for(int attempt=0;;attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,url);
-            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.45 (+https://github.com/zhp8059/eve-dealer-local)");
+            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.46 (+https://github.com/zhp8059/eve-dealer-local)");
             if(url.StartsWith("https://esi.")) req.Headers.Add("X-Compatibility-Date","2026-08-18");
             var res = await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,stop);
             if(res.IsSuccessStatusCode) return res;
@@ -134,7 +134,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
                 AND EXISTS(SELECT 1 FROM hub_orders WHERE region={region} AND buy=1 AND qty>0)
                 AND EXISTS(SELECT 1 FROM hub_orders WHERE region={region} AND buy=0 AND qty>0)
                 """;
-            if(q.ExecuteScalar() is long t && DateTimeOffset.UtcNow.ToUnixTimeSeconds()-t is >=0 and <900) return;
+            if(q.ExecuteScalar() is long t && t>0 && DateTimeOffset.UtcNow.ToUnixTimeSeconds()-t is >=0 and <900) return;
         }
         long stamp=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         Dictionary<long,Row> rows=[];

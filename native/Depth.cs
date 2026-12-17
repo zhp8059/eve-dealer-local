@@ -38,10 +38,10 @@ internal record Depth(Book Origin,Book Destination,string Risk)
                 AND orders=(SELECT count(*) FROM hub_orders WHERE region=$r)
                 """;
             if(cmd.ExecuteScalar() is not long stamp)return Empty(name);
+            if(stamp<=0 || stamp>now)return new(name,"快照时间异常，请检查系统时钟并重新同步",[],[]);
             stamps.Add(stamp);
             string date=DateTimeOffset.FromUnixTimeSeconds(stamp).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
-            if(stamp>now)date+=" · 时间异常";
-            else if(now-stamp>900)date+=" · 已过期";
+            if(now-stamp>900)date+=" · 已过期";
             cmd.Parameters.AddWithValue("$t",type);
             List<Level> Side(bool buy)
             {
