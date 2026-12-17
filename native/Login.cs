@@ -13,6 +13,14 @@ namespace Dealer;
 
 internal record LoginIdentity(long Id,string Name,DateTime Expiry,string[] Scopes)
 {
+    internal string[] Requested {get;init;}=[];
+    internal string Summary()
+    {
+        var lines=Character.Permissions.Where(p=>Requested.Contains(p.Scope) || Scopes.Contains(p.Scope))
+            .Select(p=>$"{(Scopes.Contains(p.Scope)?"已返回":"未返回")} · {p.Label} · {p.Scope}");
+        var extra=Scopes.Except(Character.Permissions.Select(p=>p.Scope)).Select(s=>"已返回 · "+s);
+        return $"验证时记录 · 到期时间 {Expiry.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n"+string.Join("\n",lines.Concat(extra));
+    }
     public override string ToString() => $"{Name}  ·  {Id}";
 }
 
@@ -85,7 +93,8 @@ internal static class Login
         res.EnsureSuccessStatusCode();
         using var result=JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancel));
         var keys=new JsonWebKeySet(await Http.GetStringAsync(Url("jwks_uri"),cancel));
-        return await Verify(result.RootElement.GetProperty("access_token").GetString()!,client,keys.GetSigningKeys());
+        var identity=await Verify(result.RootElement.GetProperty("access_token").GetString()!,client,keys.GetSigningKeys());
+        return identity with {Requested=scopes.ToArray()};
     }
 }
 
@@ -119,10 +128,19 @@ public partial class Shell
         var status=Label("本次运行已验证的角色 · 关闭程序后清空");
         var list=new ComboBox{ItemsSource=identities.Values.ToList()};
         panel.Children.Add(list);
+        var forget=new Button{Content="移除此角色的本次验证记录",IsEnabled=false};
+        panel.Children.Add(forget);
         var info=Label("");
         list.SelectionChanged+=(_,_)=>{
-            if(list.SelectedItem is LoginIdentity who)
-                info.Text=$"验证时凭证到期时间  {who.Expiry.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n"+string.Join("\n",who.Scopes);
+            info.Text=(list.SelectedItem as LoginIdentity)?.Summary()??"";
+            forget.IsEnabled=list.SelectedItem!=null;
+        };
+        forget.Click+=(_,_)=>{
+            if(list.SelectedItem is not LoginIdentity who)return;
+            identities.Remove(who.Id);
+            list.ItemsSource=identities.Values.ToList();
+            list.SelectedIndex=identities.Count>0?0:-1;
+            status.Text="已移除本次验证记录，未撤销 EVE 端授权。";
         };
         list.SelectedIndex=0;
         CancellationTokenSource? pending=null;
@@ -130,6 +148,7 @@ public partial class Shell
         start.Click+=async (_,_)=>{
             if(pending!=null){pending.Cancel();return;}
             using var timeout=pending=new(TimeSpan.FromMinutes(3));
+            client.IsEnabled=options.IsEnabled=list.IsEnabled=forget.IsEnabled=false;
             start.Content="取消登录";
             status.Text="等待浏览器授权，3 分钟后超时";
             try
@@ -141,14 +160,23 @@ public partial class Shell
                 identities[identity.Id]=identity;
                 list.ItemsSource=identities.Values.ToList();
                 list.SelectedItem=identity;
-                status.Text="身份已验证 · 仅保留本次运行的角色资料";
+                foreach(CheckBox option in options.Children)option.IsChecked=false;
+                status.Text=identity.Requested.Except(identity.Scopes).Any()
+                    ?"身份已验证 · 部分申请权限未返回，请查看角色记录"
+                    :"身份已验证 · 仅保留本次运行的角色资料";
             }
             catch(OperationCanceledException){status.Text="登录取消或超时";}
             catch(HttpListenerException){status.Text="无法启动本地回调，请检查 8420 端口及系统监听权限。";}
             catch(ArgumentException){status.Text="请检查 Client ID，应为 32 位十六进制。";}
             catch(HttpRequestException){status.Text="登录服务请求失败，请检查网络和应用登记。";}
             catch(Exception){status.Text="授权未完成或身份验证失败，未添加角色。";}
-            finally{pending=null;start.Content="打开 EVE 登录";}
+            finally
+            {
+                pending=null;
+                client.IsEnabled=options.IsEnabled=list.IsEnabled=true;
+                forget.IsEnabled=list.SelectedItem!=null;
+                start.Content="打开 EVE 登录";
+            }
         };
         win.ShowDialog();
     }

@@ -62,6 +62,13 @@ internal static class Checks
                     });
                 var identity=await Login.Verify(jwt,"test",[key]);
                 Require(identity.Id==42 && identity.Scopes.Length==2,"identity");
+                var assetsScope=Character.Permissions[0].Scope;
+                var jobsScope=Character.Permissions[2].Scope;
+                var partialLogin=identity with {Requested=[assetsScope,jobsScope],Scopes=[assetsScope]};
+                var otherLogin=identity with {Id=43,Requested=[jobsScope],Scopes=[jobsScope]};
+                Require(partialLogin.Summary().Contains("已返回 · 个人资产") && partialLogin.Summary().Contains("未返回 · 个人工业") &&
+                    !otherLogin.Summary().Contains(assetsScope) && otherLogin.Summary().Contains("已返回 · 个人工业") &&
+                    identity.Summary().Contains("scope-a"),"per-character scope snapshot");
                 bool rejected=false;
                 try{await Login.Verify(jwt,"other",[key]);}catch(InvalidOperationException){rejected=true;}
                 Require(rejected,"audience");
