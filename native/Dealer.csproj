@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>EVE-Dealer</AssemblyName>
     <RootNamespace>Dealer</RootNamespace>
-    <Version>0.9.26-preview</Version>
+    <Version>0.9.27-preview</Version>
     <ApplicationIcon>../app.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>

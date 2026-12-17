@@ -504,7 +504,8 @@ internal static class Checks
                 w.Show();
                 if(ops!=null)
                 {
-                    var report=w.OperationsWindow(ops);
+                    var routeFile=System.IO.Path.Combine(System.IO.Path.GetTempPath(),System.IO.Path.GetRandomFileName());
+                    var report=w.OperationsWindow(ops,routeFile);
                     report.ShowInTaskbar=false;
                     report.Opacity=0;
                     report.Show();
@@ -525,6 +526,26 @@ internal static class Checks
                     grid.SelectedIndex=1;
                     ((System.Windows.Controls.Button)routeBar.Children[^4]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     Require(grid.Items.Count==3 && grid.Items.Cast<Hop>().All(h=>h.Id!=11),"avoid selected");
+                    var favorites=(System.Windows.Controls.WrapPanel)bar.Children[4];
+                    try
+                    {
+                        ((System.Windows.Controls.TextBox)routeBar.Children[5]).Text="7.25";
+                        for(int i=0;i<2;i++)((System.Windows.Controls.Button)favorites.Children[1]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        var preset=SavedRoute.Read(routeFile).Single();
+                        Require(preset.High && preset.Fee==7.25m && preset.Avoid=="11","persist route once");
+                        ((System.Windows.Controls.ComboBox)routeBar.Children[^2]).SelectedIndex=0;
+                        ((System.Windows.Controls.TextBox)routeBar.Children[3]).Text="11";
+                        ((System.Windows.Controls.Button)favorites.Children[2]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        Require(grid.Items.Count==3 && grid.Items[2] is Hop {Id:12} && ((System.Windows.Controls.ComboBox)routeBar.Children[^2]).SelectedIndex==1,"restore route");
+                        preset.Update(routeFile,true);
+                        Require(SavedRoute.Read(routeFile).Count==0,"delete preset");
+                        System.IO.File.WriteAllText(routeFile,"bad");
+                        bool protectedFile=false;
+                        try{preset.Update(routeFile,false);}
+                        catch(System.Text.Json.JsonException){protectedFile=true;}
+                        Require(protectedFile && System.IO.File.ReadAllText(routeFile)=="bad","protect malformed route file");
+                    }
+                    finally{System.IO.File.Delete(routeFile);}
                     ((System.Windows.Controls.Button)routeBar.Children[^3]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     Require(grid.Items.Count==4,"reset avoidance");
                     report.Close();

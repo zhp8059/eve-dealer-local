@@ -1,10 +1,44 @@
 
 using System.Globalization;
+using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 
 namespace Dealer;
+
+internal record SavedRoute(string Origin,string Destination,string Avoid,bool High,decimal Fee)
+{
+    public override string ToString()=>$"{Origin} → {Destination} · {(High?"高安优先":"最少跳数")} · {Fee} ISK/跳"+
+        (Avoid.Length==0?"":" · 避让 "+Avoid);
+
+    internal static List<SavedRoute> Read(string path)
+    {
+        if(!File.Exists(path))return [];
+        var rows=JsonSerializer.Deserialize<List<SavedRoute>>(File.ReadAllBytes(path));
+        if(rows==null || rows.Any(r=>r==null || string.IsNullOrWhiteSpace(r.Origin) ||
+            string.IsNullOrWhiteSpace(r.Destination) || r.Avoid==null || r.Fee<0))
+            throw new InvalidDataException("常用路线格式错误，已保留原文件。");
+        return rows;
+    }
+
+    internal List<SavedRoute> Update(string path,bool remove)
+    {
+        var rows=Read(path);
+        rows.RemoveAll(r=>r==this);
+        if(!remove)rows.Insert(0,this);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temp=path+"."+Path.GetRandomFileName();
+        try
+        {
+            File.WriteAllBytes(temp,JsonSerializer.SerializeToUtf8Bytes(rows));
+            File.Move(temp,path,true);
+        }
+        finally{File.Delete(temp);}
+        return rows;
+    }
+}
 
 internal record Corporation(long Id,string Name,long Members,long Buildings,long Jobs,long Blueprints,long Assets)
 {
@@ -156,7 +190,7 @@ public partial class Shell
         finally{OperationsButton.IsEnabled=true;}
     }
 
-    internal Window OperationsWindow(Operations data)
+    internal Window OperationsWindow(Operations data,string? routeFile=null)
     {
         var panel=new DockPanel{Margin=new Thickness(16)};
         var win=new Window{Owner=this,Title="军团与物流 · 本地快照",Content=panel,Background=Background,Foreground=Foreground,
@@ -195,6 +229,17 @@ public partial class Shell
         route.Children.Add(run);
         var supply=new Button{Content="前往选中建筑",Padding=new Thickness(8)};
         bar.Children.Add(supply);
+        routeFile??=Path.Combine(Sync.Root,"routes.json");
+        var favorites=new WrapPanel{Margin=new Thickness(0,5,0,0)};
+        bar.Children.Add(favorites);
+        var saved=new ComboBox{Width=265,Height=34,ToolTip="已保存的常用路线"};
+        var save=new Button{Content="保存当前路线",Padding=new Thickness(6)};
+        var load=new Button{Content="载入",Padding=new Thickness(6)};
+        var remove=new Button{Content="删除",Padding=new Thickness(6)};
+        favorites.Children.Add(saved);
+        favorites.Children.Add(save);
+        favorites.Children.Add(load);
+        favorites.Children.Add(remove);
         var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,12)};
         DockPanel.SetDock(note,Dock.Top);
         panel.Children.Add(note);
@@ -210,7 +255,7 @@ public partial class Shell
             int page=tab.SelectedIndex;
             grid.ItemsSource=null;
             grid.Columns.Clear();
-            route.Visibility=page==2?Visibility.Visible:Visibility.Collapsed;
+            favorites.Visibility=route.Visibility=page==2?Visibility.Visible:Visibility.Collapsed;
             corp.Visibility=supply.Visibility=page==1?Visibility.Visible:Visibility.Collapsed;
             if(page==0)
             {
@@ -253,6 +298,40 @@ public partial class Shell
             }
             catch(Exception ex){note.Text=ex.Message;}
         };
+        void Bind(List<SavedRoute> rows)
+        {
+            saved.ItemsSource=rows;
+            saved.SelectedIndex=rows.Count>0?0:-1;
+            load.IsEnabled=remove.IsEnabled=rows.Count>0;
+        }
+        saved.SelectionChanged+=(_,_)=>saved.ToolTip=saved.SelectedItem?.ToString()??"已保存的常用路线";
+        save.Click+=(_,_)=>{
+            run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(grid.Items.Count==0)return;
+            try
+            {
+                var preset=new SavedRoute(from.Text.Trim(),to.Text.Trim(),string.Join(", ",data.Avoided(avoid.Text).Order()),
+                    strategy.SelectedIndex==1,decimal.Parse(cost.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture));
+                Bind(preset.Update(routeFile,false));
+                note.Text="已保存 · "+note.Text;
+            }
+            catch(Exception ex){note.Text="保存失败 · "+ex.Message;}
+        };
+        load.Click+=(_,_)=>{
+            if(saved.SelectedItem is not SavedRoute preset)return;
+            from.Text=preset.Origin;
+            to.Text=preset.Destination;
+            avoid.Text=preset.Avoid;
+            cost.Text=preset.Fee.ToString(CultureInfo.InvariantCulture);
+            strategy.SelectedIndex=preset.High?1:0;
+            run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        remove.Click+=(_,_)=>{
+            if(saved.SelectedItem is not SavedRoute preset ||
+                MessageBox.Show(win,"删除常用路线 "+preset+"？","常用路线",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+            try{Bind(preset.Update(routeFile,true));note.Text="已删除常用路线，当前输入保留。";}
+            catch(Exception ex){note.Text="删除失败 · "+ex.Message;}
+        };
         supply.Click+=(_,_)=>{
             if(grid.SelectedItem is not Building b || b.SystemId<=0){note.Text="请先选择有星系记录的建筑。";return;}
             tab.SelectedIndex=2;
@@ -276,6 +355,8 @@ public partial class Shell
         corp.SelectionChanged+=(_,_)=>Display();
         if(data.Corps.Count==0)tab.SelectedIndex=2;
         Display();
+        try{Bind(SavedRoute.Read(routeFile));}
+        catch(Exception ex){Bind([]);save.IsEnabled=false;save.ToolTip="常用路线读取失败，已禁止覆盖 · "+ex.Message;note.Text=save.ToolTip.ToString();}
         return win;
     }
 }
