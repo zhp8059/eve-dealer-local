@@ -10,6 +10,7 @@ namespace Dealer;
 internal record Material(int Id,string Name,long Base,long Needed,decimal? Reference,long Stock=0)
 {
     public long Buy=>Needed-Stock;
+    public decimal? Purchase=>Buy==0?0:Reference*Buy;
     public decimal? Value=>Reference*Needed;
 }
 
@@ -50,7 +51,35 @@ internal static class Materials
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
-        using var cmd=db.CreateCommand();
+        return Recipe(tx,file,blueprint,runs,me,factor,reaction,instance,useStock,priceFile);
+    }
+
+    internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock)
+    {
+        using var db=Data.Open(file);
+        using var tx=db.BeginTransaction(deferred:true);
+        Dictionary<(string Scope,int Id),Material> needs=[];
+        HashSet<(string,long)> seen=[];
+        foreach(var (bp,runs,_) in jobs)
+        {
+            if(!seen.Add((bp.Scope,bp.Id)))throw new ArgumentException("同一蓝图实例请合并流程后计算。");
+            if(bp.Me is not int me)throw new ArgumentException(bp.Name+" 缺少 ME。");
+            var batch=Recipe(tx,file,bp.Type,runs,me,factor,false,bp,useStock,null,needs);
+            foreach(var row in batch.Rows)
+            {
+                var key=(bp.Scope,row.Id);
+                if(!needs.TryGetValue(key,out var previous))needs[key]=row;
+                else needs[key]=row with {Needed=checked(previous.Needed+row.Needed),Stock=checked(previous.Stock+row.Stock)};
+            }
+        }
+        return needs.Values.GroupBy(m=>m.Id).Select(g=>g.First() with
+            {Base=0,Needed=g.Sum(m=>m.Needed),Stock=g.Sum(m=>m.Stock)}).OrderBy(m=>m.Id).ToList();
+    }
+
+    static Batch Recipe(Microsoft.Data.Sqlite.SqliteTransaction tx,string file,int blueprint,int runs,int me,
+        decimal factor,bool reaction,Holding? instance,bool useStock,string? priceFile,Dictionary<(string Scope,int Id),Material>? allocated=null)
+    {
+        using var cmd=tx.Connection!.CreateCommand();
         cmd.Transaction=tx;
         cmd.Parameters.AddWithValue("$id",blueprint);
         if(instance!=null)
@@ -120,7 +149,8 @@ internal static class Materials
             int id=reader.GetInt32(0);
             if(independent)price=prices?.Values.GetValueOrDefault(id);
             long needed=Quantity(units,runs,me,factor,reaction);
-            rows.Add(new(id,reader.GetString(1),units,needed,price>0?price:null,Math.Min(needed,stock.GetValueOrDefault(id))));
+            long used=allocated?.GetValueOrDefault((instance!.Scope,id))?.Stock??0;
+            rows.Add(new(id,reader.GetString(1),units,needed,price>0?price:null,Math.Min(needed,stock.GetValueOrDefault(id)-used)));
         }
         if(rows.Count==0) throw new ArgumentException("无对应材料配方，请检查蓝图类型 ID 和活动。");
         return new(rows,product,output,independent?(prices?.Note??"暂无全服均价，请同步当前路线"):"旧库缓存均价");
@@ -129,6 +159,12 @@ internal static class Materials
 
 public partial class Shell
 {
+    static void CopyShopping(DataGrid grid,TextBlock result)
+    {
+        try{Clipboard.SetText(string.Join(Environment.NewLine,grid.Items.Cast<Material>().Where(m=>m.Buy>0).Select(m=>$"{m.Name} {m.Buy}")));}
+        catch(System.Runtime.InteropServices.ExternalException){result.Text="剪贴板正忙，请稍后重试。";}
+    }
+
     async void ShowMaterials(object sender,RoutedEventArgs e)
     {
         var file=legacyFile??(File.Exists(Sync.StaticFile)?Sync.StaticFile:ChooseLegacy());
@@ -228,10 +264,7 @@ public partial class Shell
             catch(Exception ex){if(current==revision)result.Text=ex.Message;}
             finally{calculate.IsEnabled=true;}
         };
-        copy.Click+=(_,_)=>{
-            try{Clipboard.SetText(string.Join(Environment.NewLine,grid.Items.Cast<Material>().Where(m=>m.Buy>0).Select(m=>$"{m.Name} {m.Buy}")));}
-            catch(System.Runtime.InteropServices.ExternalException){result.Text="剪贴板正忙，请稍后重试。";}
-        };
+        copy.Click+=(_,_)=>CopyShopping(grid,result);
         return win;
     }
 }

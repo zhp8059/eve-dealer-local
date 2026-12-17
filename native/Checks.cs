@@ -296,6 +296,14 @@ internal static class Checks
                         }
                         var corp=available with {Scope="corp:1",Id=50};
                         var second=available with {Id=51};
+                        var purchases=new Work[]{new(available,1,1),new(second with {Me=0},1,1),new(corp with {Me=0},1,1)};
+                        var need=Materials.Shopping(file,purchases,1,true).Single();
+                        Require(need.Needed==15 && need.Stock==2 && need.Buy==13 && need.Purchase==130,"shared stock once");
+                        Require(Materials.Shopping(file,purchases,0.5m,false).Single().Buy==9,"round each job");
+                        bool repeatedCopy=false;
+                        try{Materials.Shopping(file,[purchases[0],purchases[0]],1,false);}
+                        catch(ArgumentException){repeatedCopy=true;}
+                        Require(repeatedCopy,"duplicate purchase blueprint");
                         var levels=Refining.Pilots(file);
                         Require(levels["A · 1"][3380]==5 && levels["B · 2"][3380]==3,"pilot refining profiles");
                         var plan=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(second,1,1)]);

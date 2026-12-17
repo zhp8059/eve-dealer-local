@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -140,8 +141,20 @@ public partial class Shell
         DockPanel.SetDock(note,Dock.Top);
         panel.Children.Add(note);
         var button=new Button{Content="计算制造排程",Padding=new Thickness(8),Margin=new Thickness(0,8,0,8)};
-        DockPanel.SetDock(button,Dock.Top);
-        panel.Children.Add(button);
+        var actions=new WrapPanel();
+        DockPanel.SetDock(actions,Dock.Top);
+        panel.Children.Add(actions);
+        actions.Children.Add(button);
+        actions.Children.Add(new TextBlock{Text="  设施材料倍率 ",VerticalAlignment=VerticalAlignment.Center});
+        var factor=new TextBox{Text="1",Width=70,Padding=new Thickness(5),VerticalAlignment=VerticalAlignment.Center};
+        actions.Children.Add(factor);
+        var inventory=new CheckBox{Content="抵扣各所属方全地点库存（含在用）",Foreground=Foreground,
+            Margin=new Thickness(8),VerticalAlignment=VerticalAlignment.Center};
+        actions.Children.Add(inventory);
+        var shopping=new Button{Content="批量采购",Padding=new Thickness(8)};
+        actions.Children.Add(shopping);
+        var copy=new Button{Content="复制多买",Padding=new Thickness(8),IsEnabled=false};
+        actions.Children.Add(copy);
         var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
         DockPanel.SetDock(status,Dock.Bottom);
         panel.Children.Add(status);
@@ -154,34 +167,71 @@ public partial class Shell
             foreach(var (label,key,width) in cols)
                 grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key),
                     IsReadOnly=key!="CountText"&&key!="FactorText"});
-            panel.Children.Add(grid);
             return grid;
         }
         var input=GridOf(("蓝图","Blueprint.Name",230),("所属","Blueprint.Owner",150),("实例","Blueprint.Id",160),
             ("剩余","Blueprint.Remaining",100),("流程","CountText",100),("设施时间倍率","FactorText",150));
+        panel.Children.Add(input);
         DockPanel.SetDock(input,Dock.Top);
         win.SizeChanged+=(_,_)=>input.Height=Math.Max(70,win.ActualHeight*.32);
         input.ItemsSource=selected.Select(h=>new ScheduleInput(h)).ToList();
         var output=GridOf(("角色","Pilot",180),("槽","Slot",55),("蓝图","Name",175),("实例","Id",150),
             ("流程","Runs",70),("开始","Start",115),("完成","Finish",115),("工时","Duration",115));
-        input.BeginningEdit+=(_,_)=>{output.ItemsSource=null;status.Text="修改后请重新计算";};
-        input.Sorting+=(_,_)=>{output.ItemsSource=null;status.Text="排序后请重新计算";};
-        button.Click+=async (_,_)=>{
+        var cart=GridOf(("材料","Name",215),("类型 ID","Id",90),("总需求","Needed",115),("抵扣","Stock",110),
+            ("需采购","Buy",115),("缓存均价","Reference",130),("采购金额 ISK","Purchase",170));
+        foreach(var column in cart.Columns.OfType<DataGridTextColumn>().Skip(5))
+            column.Binding=new Binding(column.Header.ToString()=="缓存均价"?"Reference":"Purchase"){StringFormat="N2",TargetNullValue="缺价"};
+        var results=new Grid();
+        results.Children.Add(output);
+        results.Children.Add(cart);
+        cart.Visibility=Visibility.Collapsed;
+        panel.Children.Add(results);
+        void Clear()
+        {
+            output.ItemsSource=cart.ItemsSource=null;
+            copy.IsEnabled=false;
+            status.Text="修改后请重新计算";
+        }
+        input.BeginningEdit+=(_,_)=>Clear();
+        input.Sorting+=(_,_)=>Clear();
+        inventory.Click+=(_,_)=>Clear();
+        factor.TextChanged+=(_,_)=>Clear();
+        copy.Click+=(_,_)=>CopyShopping(cart,status);
+        button.Click+=async (_,_)=>await Calculate(false);
+        shopping.Click+=async (_,_)=>await Calculate(true);
+        async Task Calculate(bool procure)
+        {
             input.CommitEdit(DataGridEditingUnit.Cell,true);
             input.CommitEdit(DataGridEditingUnit.Row,true);
-            button.IsEnabled=input.IsEnabled=false;
-            output.ItemsSource=null;
+            Clear();
+            actions.IsEnabled=input.IsEnabled=false;
+            output.Visibility=procure?Visibility.Collapsed:Visibility.Visible;
+            cart.Visibility=procure?Visibility.Visible:Visibility.Collapsed;
             status.Text="正在检查技能、槽位及蓝图…";
             try
             {
                 var jobs=input.Items.Cast<ScheduleInput>().Select(x=>x.Job()).ToList();
+                if(procure)
+                {
+                    if(!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier))
+                        throw new ArgumentException("请填写设施材料倍率，例如 0.98。");
+                    bool deduct=inventory.IsChecked==true;
+                    status.Text="正在合并材料需求…";
+                    var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct));
+                    var total=Appraisal.Total(rows.Where(m=>m.Buy>0).Select(m=>m.Purchase).DefaultIfEmpty(0m));
+                    cart.ItemsSource=rows;
+                    copy.IsEnabled=rows.Any(m=>m.Buy>0);
+                    status.Text=$"{jobs.Count} 张制造蓝图 · 需采购 {rows.Count(m=>m.Buy>0)} 种 · 旧库均价 "+
+                        (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+" · 不含运费和安装费，未检查角色技能";
+                    return;
+                }
                 var plan=await Task.Run(()=>Schedule.Build(file,jobs));
                 output.ItemsSource=plan;
                 status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考";
             }
             catch(Exception ex){status.Text=ex.Message;}
-            finally{button.IsEnabled=input.IsEnabled=true;}
-        };
+            finally{actions.IsEnabled=input.IsEnabled=true;}
+        }
         return win;
     }
     internal sealed class ScheduleInput(Holding bp)
