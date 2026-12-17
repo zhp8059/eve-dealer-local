@@ -483,6 +483,12 @@ internal static class Checks
                                 ALTER TABLE industry_jobs ADD COLUMN job_id;
                                 ALTER TABLE industry_jobs ADD COLUMN activity_id;
                                 UPDATE industry_jobs SET installer_id=2,job_id=1,activity_id=1;
+                                ALTER TABLE industry_jobs ADD COLUMN blueprint_type_id;
+                                ALTER TABLE industry_jobs ADD COLUMN runs;
+                                ALTER TABLE industry_jobs ADD COLUMN end_date;
+                                UPDATE industry_jobs SET blueprint_type_id=2,runs=3;
+                                INSERT INTO industry_jobs(scope,job_id,installer_id,status) VALUES
+                                  ('corp:1',1,2,'delivered'),('corp:1',2,1,'delivered'),('corp:11',3,2,'delivered');
                                 INSERT INTO assets VALUES('char:1',10,1,1,11,'内',0),('char:1',11,1,1,6,'外',0),
                                     ('char:2',10,1,1,77,'仓',0),('corp:1',10,1,1,10,'循环',0);
                                 INSERT INTO blueprints VALUES('char:1',30,2,-1,10,20,-1,10,'库',0),
@@ -531,6 +537,17 @@ internal static class Checks
                             secondPrints.Single() is {Scope:"char:2",Id:30,Site:77,Runs:7,Job:"无已知占用"} &&
                             Holding.Read(file,999,blueprints:true).Count==0,"personal blueprint jobs");
                         var pilot=new Character(2,"B","",1,1,null);
+                        var jobRows=IndustryJob.Read(file,2);
+                        Require(jobRows.Single() is {Scope:"corp:1",Id:1,Installer:2} &&
+                            IndustryJob.Read(file,1).Single(j=>j.Scope=="char:1") is {Blueprint:"蓝图",Runs:3,Installer:2} &&
+                            IndustryJob.Read(file,999).Count==0,"job ownership and installer");
+                        var jobsView=w.JobsWindow(w,pilot,jobRows);
+                        var jobPanel=(Controls.DockPanel)jobsView.Content;
+                        var jobGrid=jobPanel.Children.OfType<Controls.DataGrid>().Single();
+                        Require(jobGrid.Items.Count==0,"no personal jobs");
+                        jobPanel.Children.OfType<Controls.WrapPanel>().Single().Children.OfType<Controls.ComboBox>().Single().SelectedIndex=1;
+                        Require(jobGrid.Items.Count==1 && jobGrid.Items[0] is IndustryJob {Scope:"corp:1"},"corporate jobs");
+                        jobsView.Close();
                         var printView=w.HoldingsWindow(secondPrints,personal:pilot,blueprints:true);
                         var printGrid=((Controls.DockPanel)printView.Content).Children.OfType<Controls.DataGrid>().Single();
                         Require(printGrid.Items.Count==1 && printGrid.Items[0] is Holding {Runs:7},"personal blueprint view");

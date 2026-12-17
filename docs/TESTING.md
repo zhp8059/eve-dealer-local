@@ -96,3 +96,7 @@ EXE SHA256 1B20A6D55B67ADC7E70371C9931FEC24A85850DC971F403AD7E1AA7E3C2016A1。�
 ### 0.9.63 内部测试
 
 EXE SHA256 1FDCD2F62F91404AFCAFE009D0FBD360EBF47083707F5BA6DD48287CBBB8A9E2。默认调度 8/10 通过，退出 0、PASS、47 条交易基线匹配。输入及 EXE 摘要前后一致。第 1 次物品与分组解析时 JsonDocument.TryGetNamedPropertyValue 越界。第 4 次 blueprints.jsonl 第 1836 行写入 activity_skills 出现 SQLite Error 11。两次退出 1。成功运行验证两角色共用蓝图 ID 时占用、流程及位置隔离，空列表、错误角色拒绝、全库和个人资产回归。未实测在线登录、真实私人数据、人工缩放及独立 Windows。历史间歇故障仍阻断发布。
+
+### 0.9.64 内部测试
+
+EXE SHA256 B54EF17AFCD5810139759F5B99101A3BBD09455BF0DE7106941A2BF6A4685C84。默认调度 9/10 通过，退出 0、PASS、47 条交易基线匹配。输入及 EXE 摘要前后一致。第 6 次第二轮导入精炼产出时 sqlite3_step 访问冲突 -1073741819。成功运行验证同号任务、其他安装者与不同军团、空列表及 WPF 个人和军团切换。未实测在线登录、真实私人数据、人工缩放及独立 Windows。历史间歇故障仍阻断发布。

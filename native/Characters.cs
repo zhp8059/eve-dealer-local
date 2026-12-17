@@ -67,6 +67,30 @@ internal record Character(long Id,string Name,string Corporation,long Assets,lon
     }
 }
 
+internal record IndustryJob(string Scope,long Id,long? Installer,string Activity,string Blueprint,long? Runs,string Status,string End)
+{
+    internal static List<IndustryJob> Read(string file,long pilot)
+    {
+        if(pilot<=0)throw new ArgumentOutOfRangeException(nameof(pilot));
+        using var db=Data.Open(file);
+        using var cmd=db.CreateCommand();
+        cmd.Parameters.AddWithValue("$pilot",pilot);
+        cmd.CommandText="""
+            SELECT j.scope,j.job_id,j.installer_id,coalesce(j.activity,cast(j.activity_id AS TEXT),'—'),
+                   coalesce(t.name,t.name_en,cast(j.blueprint_type_id AS TEXT),'—'),j.runs,coalesce(j.status,'—'),coalesce(j.end_date,'—')
+            FROM industry_jobs j JOIN characters c ON c.character_id=$pilot
+            LEFT JOIN types t ON t.type_id=j.blueprint_type_id
+            WHERE j.scope='char:'||c.character_id OR (j.scope='corp:'||c.corporation_id AND j.installer_id=c.character_id)
+            ORDER BY j.end_date DESC,j.job_id DESC,j.scope
+            """;
+        using var r=cmd.ExecuteReader();
+        List<IndustryJob> jobs=[];
+        while(r.Read())jobs.Add(new(r.GetString(0),r.GetInt64(1),r.IsDBNull(2)?null:r.GetInt64(2),
+            r.GetString(3),r.GetString(4),r.IsDBNull(5)?null:r.GetInt64(5),r.GetString(6),r.GetString(7)));
+        return jobs;
+    }
+}
+
 public partial class Shell
 {
     internal Window SkillWindow(Window owner,Dictionary<string,Dictionary<int,int>> pilots,string first)
@@ -128,6 +152,37 @@ public partial class Shell
         return win;
     }
 
+    internal Window JobsWindow(Window owner,Character pilot,List<IndustryJob> jobs)
+    {
+        var panel=new DockPanel{Margin=new Thickness(16)};
+        var pick=new ComboBox{ItemsSource=new[]{"个人任务","当前军团 · 本人安装"},SelectedIndex=0,Width=220};
+        var summary=new TextBlock{Margin=new Thickness(10),TextWrapping=TextWrapping.Wrap};
+        var bar=new WrapPanel();
+        bar.Children.Add(pick);
+        bar.Children.Add(summary);
+        DockPanel.SetDock(bar,Dock.Top);
+        panel.Children.Add(bar);
+        var grid=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,HeadersVisibility=DataGridHeadersVisibility.Column,
+            Background=Table.Background,Foreground=Table.Foreground,RowBackground=Table.RowBackground,
+            AlternatingRowBackground=Table.AlternatingRowBackground};
+        foreach(var (title,key,width) in new[]{("蓝图","Blueprint",220),("活动","Activity",105),("状态","Status",100),
+            ("流程","Runs",70),("结束时间（原值）","End",185),("所属","Scope",145),("安装者 ID","Installer",125),("任务 ID","Id",125)})
+            grid.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(key){TargetNullValue="—"},Width=width});
+        panel.Children.Add(grid);
+        void Apply()
+        {
+            var rows=jobs.Where(j=>pick.SelectedIndex==0 ? j.Scope=="char:"+pilot.Id :
+                j.Scope.StartsWith("corp:",StringComparison.Ordinal) && j.Installer==pilot.Id).ToList();
+            grid.ItemsSource=rows;
+            summary.Text=$"{rows.Count} 条 · 未交付 {rows.Count(j=>j.Status is "active" or "paused" or "ready")} 条 · 本地只读快照";
+        }
+        pick.SelectionChanged+=(_,_)=>Apply();
+        Apply();
+        return new Window{Owner=owner,Title=$"{pilot.Name} · {pilot.Id} · 工业任务",Content=panel,
+            Width=Math.Min(1080,SystemParameters.WorkArea.Width),Height=Math.Min(650,SystemParameters.WorkArea.Height),
+            WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=Background,Foreground=Foreground,FontFamily=FontFamily,FontSize=14};
+    }
+
     async void ShowCharacters(object sender,RoutedEventArgs e)
     {
         var file=ChooseLegacy();
@@ -166,6 +221,9 @@ public partial class Shell
             var prints=new Button{Content="个人蓝图与任务占用",Padding=new Thickness(6)};
             snapshots.Children.Add(assets);
             snapshots.Children.Add(prints);
+            var jobs=new Button{Content="工业任务",Padding=new Thickness(6)};
+            snapshots.Children.Add(jobs);
+            jobs.Click+=OpenSnapshot;
             assets.Click+=OpenSnapshot;
             prints.Click+=OpenSnapshot;
             async void OpenSnapshot(object sender,RoutedEventArgs args)
@@ -175,6 +233,13 @@ public partial class Shell
                 snapshots.IsEnabled=false;
                 try
                 {
+                    if(sender==jobs)
+                    {
+                        var records=await Task.Run(()=>IndustryJob.Read(file,selected.Id));
+                        if(win.IsVisible && (table.SelectedItem as Character)?.Id==selected.Id)
+                            JobsWindow(win,selected,records).ShowDialog();
+                        return;
+                    }
                     var inventory=await Task.Run(()=>Holding.Read(file,selected.Id,blueprints));
                     if(!win.IsVisible || (table.SelectedItem as Character)?.Id!=selected.Id)return;
                     var snapshot=HoldingsWindow(inventory,personal:selected,blueprints:blueprints);
