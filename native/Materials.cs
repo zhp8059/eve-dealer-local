@@ -33,7 +33,7 @@ internal record Batch(List<Material> Rows,string Product,long Output,string Sour
     }
 }
 
-internal static class Materials
+internal static partial class Materials
 {
     internal static string Summary(List<Material> rows)
     {
@@ -51,7 +51,9 @@ internal static class Materials
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
-        return Recipe(tx,file,blueprint,runs,me,factor,reaction,instance,useStock,priceFile);
+        bool independent=file==Sync.StaticFile || priceFile!=null;
+        return Recipe(tx,file,blueprint,runs,me,factor,reaction,instance,useStock,independent,
+            independent?PublicPrices.Read(priceFile??Sync.PriceFile):null);
     }
 
     internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock)
@@ -64,7 +66,7 @@ internal static class Materials
         {
             if(!seen.Add((bp.Scope,bp.Id)))throw new ArgumentException("同一蓝图实例请合并流程后计算。");
             if(bp.Me is not int me)throw new ArgumentException(bp.Name+" 缺少 ME。");
-            var batch=Recipe(tx,file,bp.Type,runs,me,factor,false,bp,useStock,null,needs);
+            var batch=Recipe(tx,file,bp.Type,runs,me,factor,false,bp,useStock,false,null,needs);
             foreach(var row in batch.Rows)
             {
                 var key=(bp.Scope,row.Id);
@@ -77,7 +79,7 @@ internal static class Materials
     }
 
     static Batch Recipe(Microsoft.Data.Sqlite.SqliteTransaction tx,string file,int blueprint,int runs,int me,
-        decimal factor,bool reaction,Holding? instance,bool useStock,string? priceFile,Dictionary<(string Scope,int Id),Material>? allocated=null)
+        decimal factor,bool reaction,Holding? instance,bool useStock,bool independent,PublicPrices? prices,Dictionary<(string Scope,int Id),Material>? allocated=null)
     {
         using var cmd=tx.Connection!.CreateCommand();
         cmd.Transaction=tx;
@@ -137,8 +139,6 @@ internal static class Materials
             using var r=cmd.ExecuteReader();
             while(r.Read())stock[r.GetInt32(0)]=r.GetInt64(1);
         }
-        bool independent=file==Sync.StaticFile || priceFile!=null;
-        var prices=independent?PublicPrices.Read(priceFile??Sync.PriceFile):null;
         cmd.CommandText=recipe;
         using var reader=cmd.ExecuteReader();
         List<Material> rows=[];
@@ -237,13 +237,37 @@ public partial class Shell
         var calculate=new Button{Content="计算",Padding=new Thickness(8),Margin=new Thickness(5)};
         inputs.Children.Add(calculate);
         inputs.Children.Add(copy);
+        var compare=new Button{Content="多层自产对比",Padding=new Thickness(8)};
+        inputs.Children.Add(compare);
         Clear();
-        calculate.Click+=async (_,_)=>{
+        compare.Click+=async (_,_)=>await Run(true);
+        calculate.Click+=async (_,_)=>await Run(false);
+        async Task Run(bool expand)
+        {
             Clear();
             int current=revision;
             if(!int.TryParse(id.Text,out int type)||type<=0||!int.TryParse(runs.Text,out int count)||count<1||
                !int.TryParse(me.Text,out int efficiency)||!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier))
             {result.Text="请检查蓝图类型 ID、流程、ME 和倍率。";return;}
+            bool reaction=mode.SelectedIndex==1;
+            if(expand)
+            {
+                if(inventory.IsChecked==true){result.Text="多层对比按全部材料计算，请先取消库存抵扣。";return;}
+                compare.IsEnabled=calculate.IsEnabled=false;
+                result.Text="正在合并各层材料需求…";
+                try
+                {
+                    var chain=await Task.Run(()=>Materials.Expand(file,type,count,efficiency,multiplier,reaction,instance));
+                    if(current==revision && win.IsVisible)
+                    {
+                        result.Text="多层对比仅计算材料成本。单层利润请点击计算。";
+                        ChainWindow(win,chain).ShowDialog();
+                    }
+                }
+                catch(Exception ex){if(current==revision)result.Text=ex.Message;}
+                finally{compare.IsEnabled=calculate.IsEnabled=true;}
+                return;
+            }
             static bool Money(TextBox box,out decimal n)=>decimal.TryParse(box.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out n)&&n>=0;
             decimal price=0;
             bool quoted=!string.IsNullOrWhiteSpace(sale.Text);
@@ -251,8 +275,7 @@ public partial class Shell
                 !Money(install,out var installation)||!Money(freight,out var transport))
             {result.Text="单价可留空，输入时须大于零。费用不能为负，费率须小于 100%。";return;}
             bool useStock=inventory.IsChecked==true;
-            bool reaction=mode.SelectedIndex==1;
-            calculate.IsEnabled=false;
+            compare.IsEnabled=calculate.IsEnabled=false;
             try
             {
                 var batch=await Task.Run(()=>Materials.Read(file,type,count,efficiency,multiplier,reaction,instance,useStock));
@@ -262,8 +285,8 @@ public partial class Shell
                 copy.IsEnabled=batch.Rows.Any(m=>m.Buy>0);
             }
             catch(Exception ex){if(current==revision)result.Text=ex.Message;}
-            finally{calculate.IsEnabled=true;}
-        };
+            finally{compare.IsEnabled=calculate.IsEnabled=true;}
+        }
         copy.Click+=(_,_)=>CopyShopping(grid,result);
         return win;
     }

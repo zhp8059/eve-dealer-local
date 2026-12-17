@@ -89,13 +89,27 @@ internal static class Checks
                         using var version=original.CreateCommand();
                         version.CommandText="SELECT build FROM catalog";
                         long build=(long)version.ExecuteScalar()!;
+                        version.CommandText="""
+                            SELECT a.blueprint_type_id FROM activity_materials a
+                            JOIN activity_products b ON b.product_type_id=a.material_type_id
+                            WHERE a.activity='manufacturing' AND b.activity='manufacturing'
+                            AND b.product_type_id IN (SELECT product_type_id FROM activity_products
+                                WHERE activity IN ('manufacturing','reaction') GROUP BY product_type_id HAVING count(*)=1)
+                            ORDER BY a.blueprint_type_id LIMIT 1
+                            """;
+                        int nestedId=Convert.ToInt32(version.ExecuteScalar());
                         original.Close();
+                        var nested=Materials.Expand(target,nestedId,1,0,1,false,null,target+".missing");
+                        Require(nested.Steps.Count>0 && nested.Purchases.Count>0,"real multi-level manufacturing");
+                        Console.WriteLine($"chain blueprint={nestedId} steps={nested.Steps.Count} purchases={nested.Purchases.Count}");
                         Require(build>0,"archive build");
                         bool damaged=false;
                         try{svc.Import(target,target);}
                         catch(System.IO.InvalidDataException){damaged=true;}
                         Require(damaged,"invalid archive");
                         Require(Sync.ReadStatic(target,build).Length==types.Length && Sync.ReadStatic(target,build+1).Length==0,"static version");
+                        var chain=Materials.Expand(target,681,2,10,1,false,null,target+".missing");
+                        Require(chain.Purchases.Any(m=>m.Id==38 && m.Needed==155) && chain.Cost==null,"real chain missing prices");
                         var batch=Materials.Read(target,681,2,10,1,false,null);
                         Require(batch.Output==2 && batch.Rows.Any(m=>m.Id==38 && m.Needed==155 && m.Reference==null),"offline recipe");
                         if(args.Length>3)
@@ -211,7 +225,11 @@ internal static class Checks
                                 CREATE TABLE activity_materials(blueprint_type_id,activity,material_type_id,quantity);
                                 INSERT INTO activity_materials VALUES(2,'manufacturing',1,5);
                                 CREATE TABLE activity_products(blueprint_type_id,activity,product_type_id,quantity,probability);
-                                INSERT INTO activity_products VALUES(2,'manufacturing',3,2,NULL);
+                                INSERT INTO activity_products VALUES(2,'manufacturing',3,2,NULL),
+                                    (10,'manufacturing',1,2,NULL),(11,'reaction',4,3,NULL),(12,'manufacturing',6,1,NULL);
+                                INSERT INTO activity_materials VALUES(10,'manufacturing',4,2),(10,'manufacturing',5,1),
+                                    (11,'reaction',5,2),(12,'manufacturing',6,1);
+                                INSERT INTO prices VALUES(5,2);
                                 INSERT INTO types VALUES(1,'容器','Box'),(2,'蓝图','Blueprint');
                                 CREATE TABLE wallet_balances(scope,cash,source,updated_at);
                                 INSERT INTO wallet_balances VALUES('char:1',0,'manual',1),('corp:1',900,'manual',1);
@@ -273,6 +291,14 @@ internal static class Checks
                             h.Job=="无已知占用" && h.Matches("#77")),"scope location");
                         Require(holdings.Any(h=>h.Owner=="军团 · X" && h.Place.Contains("循环")),"cycle");
                         var available=holdings.Single(h=>h.Scope=="char:2" && h.Id==30);
+                        var expanded=Materials.Expand(file,2,1,8,1,false,available);
+                        Require(expanded.Steps.Count==2 && expanded.Steps[0].Runs==2 && expanded.Steps[1].Extra==1 &&
+                            expanded.Purchases.Single().Needed==7 && expanded.Cost==14 && expanded.Direct==50 &&
+                            Math.Abs(expanded.Steps[1].Make!.Value-14m/6)<0.00001m,"make vs buy");
+                        bool cycle=false;
+                        try{Materials.Expand(file,12,1,0,1,false,null);}
+                        catch(InvalidOperationException ex){cycle=ex.Message.Contains("循环");}
+                        Require(cycle,"recipe cycle");
                         var scoped=Materials.Read(file,2,1,8,1,false,available,true);
                         Require(scoped.Rows.Single().Stock==1 && scoped.Rows.Single().Buy==4 &&
                             Materials.Read(file,2,1,8,1,false,available).Rows.Single().Buy==5,"owner stock isolation");
@@ -466,6 +492,17 @@ internal static class Checks
                     calc.Opacity=0;
                     calc.Show();
                     calc.Close();
+                    var preview=w.ChainWindow(w,Materials.Expand(args[1],681,2,10,1,false,null));
+                    preview.ShowInTaskbar=false;
+                    preview.Opacity=0;
+                    preview.Width=680;
+                    preview.Height=460;
+                    preview.Show();
+                    preview.UpdateLayout();
+                    var sections=(System.Windows.Controls.Grid)((System.Windows.Controls.DockPanel)preview.Content).Children[^1];
+                    foreach(System.Windows.Controls.GroupBox section in sections.Children)
+                        Require(((System.Windows.Controls.DataGrid)section.Content).ActualHeight>50,"chain tables visible");
+                    preview.Close();
                     w.Market.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     w.Width=680;w.Height=460;
                     w.SyncLabel.Text=new string('长',300);
