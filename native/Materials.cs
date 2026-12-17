@@ -6,9 +6,29 @@ using Microsoft.Win32;
 
 namespace Dealer;
 
-internal record Material(int Id,string Name,long Base,long Needed,decimal? Reference)
+internal record Material(int Id,string Name,long Base,long Needed,decimal? Reference,long Stock=0)
 {
+    public long Buy=>Needed-Stock;
     public decimal? Value=>Reference*Needed;
+}
+
+internal record Batch(List<Material> Rows,string Product,long Output)
+{
+    internal string Estimate(decimal? sale,decimal fees,decimal installation,decimal freight)
+    {
+        string summary=Materials.Summary(Rows);
+        if(Output<=0)return summary+" · 无唯一确定产物，仅计算材料。";
+        string title=$"{Product} × {Output:N0} · {summary}";
+        if(Rows.Any(x=>x.Reference==null)) return title;
+        decimal stock=Rows.Sum(m=>m.Stock*m.Reference!.Value);
+        decimal cost=Rows.Sum(m=>m.Value!.Value)+installation+freight;
+        decimal keep=1-fees/100;
+        title+=$"\n生产前现金 {cost-stock:N2} · 库存机会成本 {stock:N2} · 销售前总成本 {cost:N2} · 保本单价 {cost/Output/keep:N2} ISK";
+        if(sale==null)return title+" · 填写售价计算利润";
+        decimal revenue=sale.Value*Output;
+        decimal net=revenue*keep-cost;
+        return title+$"\n销售费用 {revenue*(1-keep):N2} · 预计净利润 {net:N2} · 单件 {net/Output:N2} ISK · 利润率 {net/revenue:P2} · 回报率 {net/cost:P2}";
+    }
 }
 
 internal static class Materials
@@ -25,7 +45,7 @@ internal static class Materials
         return Math.Max(runs,checked((long)decimal.Ceiling((decimal)units*runs*(reaction?1m:1m-me/100m)*factor)));
     }
 
-    internal static List<Material> Read(string file,int blueprint,int runs,int me,decimal factor,bool reaction,Holding? instance)
+    internal static Batch Read(string file,int blueprint,int runs,int me,decimal factor,bool reaction,Holding? instance,bool useStock=false)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
@@ -59,16 +79,47 @@ internal static class Materials
             LEFT JOIN prices p ON p.type_id=m.material_type_id
             WHERE m.blueprint_type_id=$id AND m.activity=$activity ORDER BY m.material_type_id
             """;
+        string recipe=cmd.CommandText;
+        cmd.CommandText="""
+            SELECT coalesce(t.name,t.name_en,cast(p.product_type_id AS TEXT)),p.quantity,coalesce(p.probability,1)
+            FROM activity_products p LEFT JOIN types t ON t.type_id=p.product_type_id
+            WHERE p.blueprint_type_id=$id AND p.activity=$activity
+            """;
+        string product="";
+        long output=0;
+        using(var r=cmd.ExecuteReader())
+        {
+            if(r.Read() && r.GetDouble(2)==1)
+            {
+                product=r.GetString(0);
+                output=checked(r.GetInt64(1)*runs);
+                if(r.Read())output=0;
+            }
+        }
+        Dictionary<int,long> stock=[];
+        if(useStock && instance!=null)
+        {
+            cmd.CommandText="""
+                SELECT type_id,sum(quantity) FROM assets WHERE scope=$owner AND quantity>0
+                AND type_id IN (SELECT material_type_id FROM activity_materials WHERE blueprint_type_id=$id AND activity=$activity)
+                GROUP BY type_id
+                """;
+            using var r=cmd.ExecuteReader();
+            while(r.Read())stock[r.GetInt32(0)]=r.GetInt64(1);
+        }
+        cmd.CommandText=recipe;
         using var reader=cmd.ExecuteReader();
         List<Material> rows=[];
         while(reader.Read())
         {
             long units=reader.GetInt64(2);
             decimal? price=reader.IsDBNull(3)?null:(decimal)reader.GetDouble(3);
-            rows.Add(new(reader.GetInt32(0),reader.GetString(1),units,Quantity(units,runs,me,factor,reaction),price>0?price:null));
+            int id=reader.GetInt32(0);
+            long needed=Quantity(units,runs,me,factor,reaction);
+            rows.Add(new(id,reader.GetString(1),units,needed,price>0?price:null,Math.Min(needed,stock.GetValueOrDefault(id))));
         }
         if(rows.Count==0) throw new ArgumentException("无对应材料配方，请检查蓝图类型 ID 和活动。");
-        return rows;
+        return new(rows,product,output);
     }
 }
 
@@ -101,7 +152,7 @@ public partial class Shell
         var grid=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,Background=Table.Background,Foreground=Table.Foreground,
             RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,HeadersVisibility=DataGridHeadersVisibility.Column,
             ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader)),RowHeight=Table.RowHeight};
-        foreach(var (label,key,width) in new[]{("材料","Name",250),("单流程基数","Base",130),("总需求","Needed",140),
+        foreach(var (label,key,width) in new[]{("材料","Name",250),("单流程基数","Base",130),("总需求","Needed",105),("抵扣","Stock",96),("需采购","Buy",100),
             ("缓存均价","Reference",150),("参考金额 ISK","Value",180)})
             grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key){TargetNullValue="缺价",StringFormat=key is "Value" or "Reference"?"N2":null}});
         panel.Children.Add(grid);
@@ -129,6 +180,14 @@ public partial class Shell
         var mode=new ComboBox{ItemsSource=new[]{"制造","反应"},SelectedIndex=0,Width=78,Margin=new Thickness(5)};
         mode.SelectionChanged+=(_,_)=>Clear();
         inputs.Children.Add(mode);
+        var sale=Field("成品单价","");
+        var fees=Field("销售总费率 %","0");
+        var install=Field("整批安装费","0");
+        var freight=Field("整批运费","0");
+        var inventory=new CheckBox{Content="抵扣该所属方全地点库存（含在用物品）",IsEnabled=instance!=null,
+            Foreground=Foreground,VerticalAlignment=VerticalAlignment.Center};
+        inventory.Click+=(_,_)=>Clear();
+        inputs.Children.Add(inventory);
         var calculate=new Button{Content="计算",Padding=new Thickness(8),Margin=new Thickness(5)};
         inputs.Children.Add(calculate);
         inputs.Children.Add(copy);
@@ -139,21 +198,28 @@ public partial class Shell
             if(!int.TryParse(id.Text,out int type)||type<=0||!int.TryParse(runs.Text,out int count)||count<1||
                !int.TryParse(me.Text,out int efficiency)||!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier))
             {result.Text="请检查蓝图类型 ID、流程、ME 和倍率。";return;}
+            static bool Money(TextBox box,out decimal n)=>decimal.TryParse(box.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out n)&&n>=0;
+            decimal price=0;
+            bool quoted=!string.IsNullOrWhiteSpace(sale.Text);
+            if((quoted&&(!Money(sale,out price)||price==0))||!Money(fees,out var rate)||rate>=100||
+                !Money(install,out var installation)||!Money(freight,out var transport))
+            {result.Text="单价可留空，输入时须大于零。费用不能为负，费率须小于 100%。";return;}
+            bool useStock=inventory.IsChecked==true;
             bool reaction=mode.SelectedIndex==1;
             calculate.IsEnabled=false;
             try
             {
-                var rows=await Task.Run(()=>Materials.Read(file,type,count,efficiency,multiplier,reaction,instance));
+                var batch=await Task.Run(()=>Materials.Read(file,type,count,efficiency,multiplier,reaction,instance,useStock));
                 if(current!=revision)return;
-                grid.ItemsSource=rows;
-                copy.IsEnabled=true;
-                result.Text=Materials.Summary(rows);
+                result.Text=batch.Estimate(quoted?price:null,rate,installation,transport);
+                grid.ItemsSource=batch.Rows;
+                copy.IsEnabled=batch.Rows.Any(m=>m.Buy>0);
             }
             catch(Exception ex){if(current==revision)result.Text=ex.Message;}
             finally{calculate.IsEnabled=true;}
         };
         copy.Click+=(_,_)=>{
-            try{Clipboard.SetText(string.Join(Environment.NewLine,grid.Items.Cast<Material>().Select(m=>$"{m.Name} {m.Needed}")));}
+            try{Clipboard.SetText(string.Join(Environment.NewLine,grid.Items.Cast<Material>().Where(m=>m.Buy>0).Select(m=>$"{m.Name} {m.Buy}")));}
             catch(System.Runtime.InteropServices.ExternalException){result.Text="剪贴板正忙，请稍后重试。";}
         };
         return win;

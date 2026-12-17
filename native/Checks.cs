@@ -35,6 +35,10 @@ internal static class Checks
                 Require(Materials.Quantity(32000,1,0,0.9702m,false)==31047 &&
                     Materials.Quantity(1,12,10,0.9m,false)==12 &&
                     Materials.Quantity(100,1,10,1,true)==100,"material rounding");
+                var sample=new Batch([new(1,"A",10,10,10,4)],"产品",2);
+                Require(sample.Rows.Single().Buy==6 && sample.Estimate(100,10,15,5).Contains("预计净利润 60") &&
+                    sample.Estimate(100,10,15,5).Contains("生产前现金 80"),"inventory opportunity cost");
+                Require(!new Batch([new(1,"A",10,10,null)],"产品",2).Estimate(100,10,15,5).Contains("净利润"),"profit guard");
                 var item = new Item(34,"三钛合金","Tritanium","矿物",1);
                 var p = new Limits(100,5,0,0,0);
                 var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
@@ -82,6 +86,12 @@ internal static class Checks
                                 CREATE TABLE assets(scope,item_id,type_id,quantity,location_id,location_flag,fetched_at);
                                 CREATE TABLE blueprints(scope,item_id,type_id,quantity,material_efficiency,time_efficiency,runs,location_id,location_flag,fetched_at);
                                 CREATE TABLE types(type_id,name,name_en);
+                                CREATE TABLE prices(type_id,average_price);
+                                INSERT INTO prices VALUES(1,10);
+                                CREATE TABLE activity_materials(blueprint_type_id,activity,material_type_id,quantity);
+                                INSERT INTO activity_materials VALUES(2,'manufacturing',1,5);
+                                CREATE TABLE activity_products(blueprint_type_id,activity,product_type_id,quantity,probability);
+                                INSERT INTO activity_products VALUES(2,'manufacturing',3,2,NULL);
                                 INSERT INTO types VALUES(1,'容器','Box'),(2,'蓝图','Blueprint');
                                 CREATE TABLE solar_systems(system_id,name);
                                 INSERT INTO solar_systems VALUES(9,'吉他');
@@ -106,6 +116,10 @@ internal static class Checks
                         Require(holdings.Any(h=>h.Scope=="char:2" && h.Id==30 && h.Runs==7 &&
                             h.Job=="无已知占用" && h.Matches("#77")),"scope location");
                         Require(holdings.Any(h=>h.Owner=="军团 · X" && h.Place.Contains("循环")),"cycle");
+                        var available=holdings.Single(h=>h.Scope=="char:2" && h.Id==30);
+                        var scoped=Materials.Read(file,2,1,8,1,false,available,true);
+                        Require(scoped.Rows.Single().Stock==1 && scoped.Rows.Single().Buy==4 &&
+                            Materials.Read(file,2,1,8,1,false,available).Rows.Single().Buy==5,"owner stock isolation");
                         bool blocked=false;
                         try{Materials.Read(file,2,1,5,1,false,holdings.Single(h=>h.Id==31));}
                         catch(InvalidOperationException ex){blocked=ex.Message.Contains("拷贝");}
@@ -155,7 +169,7 @@ internal static class Checks
                     await w.LoadData(args[1]);
                     Require(Materials.Summary([new(1,"A",1,2,5m),new(2,"B",1,1,null)]).Contains("无法估算总额"),"missing price");
                     var inputs=Materials.Read(args[1],681,2,10,1,false,null);
-                    Require(inputs.Any(m=>m.Id==38 && m.Needed==155),"real recipe");
+                    Require(inputs.Output==2 && inputs.Rows.Any(m=>m.Id==38 && m.Needed==155),"real recipe");
                     var calc=w.MaterialWindow(w,args[1],null);
                     calc.ShowInTaskbar=false;
                     calc.Opacity=0;
