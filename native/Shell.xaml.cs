@@ -254,6 +254,22 @@ public partial class Shell : Window
         UpdateRows();
     }
     string tradeStatus = "";
+    void RankDeals(object sender,RoutedEventArgs e)
+    {
+        using(Table.Items.DeferRefresh())
+        {
+            var sorts=Table.Items.SortDescriptions;
+            sorts.Clear();
+            if(((Button)sender).Tag is string key)
+            {
+                sorts.Add(new(key,System.ComponentModel.ListSortDirection.Descending));
+                sorts.Add(new("Item.Id",System.ComponentModel.ListSortDirection.Ascending));
+            }
+        }
+        UpdateRows();
+        if(Table.Items.Count>0)Table.ScrollIntoView(Table.Items[0]);
+    }
+
     void UpdateRows()
     {
         revision++;
@@ -261,8 +277,12 @@ public partial class Shell : Window
         var sorts = Table.Items.SortDescriptions.ToArray();
         if (market) Table.ItemsSource = q == "" ? deals : deals.Where(d=>d.Item.Matches(q)).ToList();
         else Table.ItemsSource = q == "" ? items : items.Where(i=>i.Matches(q)).ToArray();
-        if (sorts.Length > 0 && Table.Items.SortDescriptions.Count == 0)
+        if (!Table.Items.SortDescriptions.SequenceEqual(sorts))
+        {
+            using var refresh=Table.Items.DeferRefresh();
+            Table.Items.SortDescriptions.Clear();
             foreach (var sort in sorts) Table.Items.SortDescriptions.Add(sort);
+        }
         foreach (var col in Table.Columns)
             col.SortDirection = sorts.Any(s=>s.PropertyName == col.SortMemberPath)
                 ? sorts.First(s=>s.PropertyName == col.SortMemberPath).Direction : null;

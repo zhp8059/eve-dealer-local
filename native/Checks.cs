@@ -1052,6 +1052,17 @@ internal static class Checks
                     await w.Compute();
                     Console.WriteLine($"scan-ms={watch.ElapsedMilliseconds} {w.Status.Text} rows={w.Table.Items.Count}");
                     Require(w.Table.Items.Count>0,"no results");
+                    var originalDeals=w.Table.Items.Cast<Deal>().ToArray();
+                    void CheckRank(System.Windows.Controls.Button button,Func<Deal,decimal> key)
+                    {
+                        button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        Require(w.Table.Items.Cast<Deal>().SequenceEqual(originalDeals.OrderByDescending(key).ThenBy(x=>x.Item.Id)),"rank "+button.Content);
+                    }
+                    CheckRank(w.RankRoi,d=>d.Roi);
+                    CheckRank(w.RankDensity,d=>d.Density);
+                    CheckRank(w.RankNet,d=>d.Net);
+                    w.RankReset.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Require(w.Table.Items.Cast<Deal>().SequenceEqual(originalDeals),"restore scan order");
                     foreach (Deal d in w.Table.Items)
                         Console.WriteLine(FormattableString.Invariant($"{d.Item.Id},{d.Qty},{d.Cost},{d.Net}"));
                     w.ListingPage.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
