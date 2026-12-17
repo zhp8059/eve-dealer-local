@@ -5,7 +5,10 @@ using System.Windows.Input;
 
 namespace Dealer;
 
-internal record Level(decimal Price,long Quantity,long Cumulative,int Orders,long Minimum);
+internal record Level(decimal Price,long Quantity,long Cumulative,int Orders,long Minimum,decimal Amount)
+{
+    public decimal? Average=>Cumulative>0?Amount/Cumulative:null;
+}
 internal record Book(string Name,string Timestamp,List<Level> Asks,List<Level> Bids)
 {
     internal decimal? Ask=>Asks.FirstOrDefault()?.Price;
@@ -52,12 +55,15 @@ internal record Depth(Book Origin,Book Destination,string Risk)
                     """;
                 using var r=cmd.ExecuteReader();
                 long total=0;
+                decimal amount=0;
                 List<Level> levels=[];
                 while(r.Read())
                 {
                     long qty=r.GetInt64(1);
                     total=checked(total+qty);
-                    levels.Add(new((decimal)r.GetDouble(0),qty,total,r.GetInt32(2),r.GetInt64(3)));
+                    decimal price=(decimal)r.GetDouble(0);
+                    amount+=price*qty;
+                    levels.Add(new(price,qty,total,r.GetInt32(2),r.GetInt64(3),amount));
                 }
                 return levels;
             }
@@ -120,7 +126,7 @@ public partial class Shell
         Label(depth.Origin.Summary);
         Label(depth.Destination.Summary);
         Label($"去程单件毛价差 {Book.Format(depth.Outbound)} ISK    返程 {Book.Format(depth.Return)} ISK   {depth.Risk}",true);
-        Label("毛价差未扣税费、滑点和运费。累计量按最优价向外累加，仅表示挂单深度。最低起订取该档最小有效门槛。");
+        Label("毛价差未扣税费、滑点和运费。累计金额与加权均价按最优价向外逐档计算，未扣费用，未考虑起订限制，仅表示挂单深度。最低起订取该档最小有效门槛。");
         var side=new ComboBox{ItemsSource=new[]{depth.Origin.Name+" · 卖单",depth.Origin.Name+" · 买单",
             depth.Destination.Name+" · 卖单",depth.Destination.Name+" · 买单"},Height=34,Margin=new Thickness(0,6,0,8)};
         DockPanel.SetDock(side,Dock.Top);
@@ -129,9 +135,10 @@ public partial class Shell
             Background=Table.Background,Foreground=Table.Foreground,RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,
             RowHeight=Table.RowHeight,GridLinesVisibility=DataGridGridLinesVisibility.None,
             ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
-        foreach(var (label,key,width) in new[]{("价格 ISK","Price",175),("该档数量","Quantity",185),("累计数量","Cumulative",190),
-            ("订单数","Orders",130),("最低起订","Minimum",155)})
-            table.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(key){StringFormat=key=="Price"?"#,0.00##":"N0"},Width=width});
+        foreach(var (label,key,width) in new[]{("价格 ISK","Price",130),("该档数量","Quantity",108),("累计数量","Cumulative",110),
+            ("累计金额 ISK","Amount",158),("加权均价 ISK","Average",140),
+            ("订单数","Orders",82),("最低起订","Minimum",100)})
+            table.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(key){StringFormat=key is "Price" or "Average"?"#,0.00##":key=="Amount"?"N2":"N0"},Width=width});
         panel.Children.Add(table);
         List<Level>[] books=[depth.Origin.Asks,depth.Origin.Bids,depth.Destination.Asks,depth.Destination.Bids];
         side.SelectionChanged+=(_,_)=>table.ItemsSource=books[side.SelectedIndex];

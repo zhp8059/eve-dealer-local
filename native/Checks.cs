@@ -739,7 +739,9 @@ internal static class Checks
                         var minQty=Appraisal.Calculate([item],"34 1",file,4,2,default).Rows.Single();
                         Require(minQty.Purchase==2 && minQty.Sale==5,"quote sides");
                         var depth=Depth.Read(file,34,"A",4,"B",2);
-                        Require(depth.Origin.Asks.Count==2 && depth.Origin.Asks[0]==new Level(2,7,7,2,1) &&
+                        Require(depth.Origin.Asks.Count==2 && depth.Origin.Asks[0]==new Level(2,7,7,2,1,14) &&
+                            depth.Origin.Asks[1].Amount==44 && depth.Origin.Asks[1].Average==44m/17 &&
+                            depth.Destination.Bids[0].Average==5 &&
                             depth.Origin.Asks[1].Cumulative==17 && depth.Outbound==3 && depth.Return==null &&
                             depth.Origin.Timestamp.Contains("过期") && depth.Risk.Contains("5 分钟"),"depth and timing");
                         Require(Depth.Read(file,34,"A",1,"B",55).Outbound==null,"no fabricated spread");
