@@ -95,6 +95,19 @@ internal static class Checks
                             finally{System.IO.File.Delete(prices);}
                         }
                         Require(Backup.Inspect(target).Types==types.Length,"static db inspection");
+                        var products=Appraisal.Refine(target,new(){[1230]=250,[18]=200},50,[],default);
+                        Require(products.Count==3 && products[1230]==50 && products[34]==574 && products[36]==70,"refining aggregate");
+                        var book=target+".quotes";
+                        try
+                        {
+                            long when=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                            svc.Save(book,2,when,1,new(){[1]=new(34,true,3,400,1),[2]=new(1230,true,4,250,1)});
+                            var quote=Appraisal.Calculate(types,"1230 250",book,1,2,default,target,50);
+                            Require(quote.Refined==1400 && quote.Rows.Single().Sale==1000,"refining comparison");
+                            var partial=Appraisal.Calculate(types,"1230 250\n18 200",book,1,2,default,target,50);
+                            Require(partial.Refined==null,"missing mineral depth");
+                        }
+                        finally{System.IO.File.Delete(book);}
                         var direct=Operations.Read(target,true).Route("Jita","Amarr");
                         Console.WriteLine($"offline jumps={direct.Count-1}");
                         Require(direct.Count>1,"offline gates");

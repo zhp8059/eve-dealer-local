@@ -13,6 +13,11 @@ internal sealed partial class Sync
     {
         using var db=Data.Open(file);
         using var cmd=db.CreateCommand();
+        if(expected.HasValue)
+        {
+            cmd.CommandText="SELECT 1 FROM sqlite_master WHERE type='table' AND name='type_materials'";
+            if(cmd.ExecuteScalar()==null)return [];
+        }
         cmd.CommandText="SELECT build,items FROM catalog";
         using var r=cmd.ExecuteReader();
         if(!r.Read() || expected.HasValue && r.GetInt64(0)!=expected.Value)return [];
@@ -55,7 +60,9 @@ internal sealed partial class Sync
         cmd.Transaction=tx;
         cmd.CommandText="""
             CREATE TABLE catalog(build INTEGER,items BLOB);
-            CREATE TABLE types(type_id INTEGER PRIMARY KEY,name TEXT,name_en TEXT);
+            CREATE TABLE types(type_id INTEGER PRIMARY KEY,name TEXT,name_en TEXT,portion_size INTEGER);
+            CREATE TABLE random_refining(type_id INTEGER PRIMARY KEY);
+            CREATE TABLE type_materials(type_id INTEGER,material_type_id INTEGER,quantity INTEGER,PRIMARY KEY(type_id,material_type_id));
             CREATE TABLE prices(type_id INTEGER PRIMARY KEY,average_price REAL);
             CREATE TABLE blueprint_activities(blueprint_type_id INTEGER,activity TEXT,time INTEGER,PRIMARY KEY(blueprint_type_id,activity));
             CREATE TABLE activity_materials(blueprint_type_id INTEGER,activity TEXT,material_type_id INTEGER,quantity INTEGER,PRIMARY KEY(blueprint_type_id,activity,material_type_id));
@@ -98,8 +105,17 @@ internal sealed partial class Sync
             }
         }
         report("写入物品名称");
-        using var type=Insert("types",3);
-        foreach(var item in items){stop.ThrowIfCancellationRequested();Add(type,item.Id,item.Name,item.English);}
+        using var type=Insert("types",4);
+        foreach(var item in items){stop.ThrowIfCancellationRequested();Add(type,item.Id,item.Name,item.English,item.Portion);}
+        report("导入精炼产出");
+        using var randomRefining=Insert("random_refining",1);
+        using var refining=Insert("type_materials",3);
+        Read("typeMaterials.jsonl",r=>{
+            int id=r.GetProperty("_key").GetInt32();
+            if(r.TryGetProperty("randomizedMaterials",out _)){Add(randomRefining,id);return;}
+            foreach(var product in r.GetProperty("materials").EnumerateArray())
+                Add(refining,id,product.GetProperty("materialTypeID").GetInt32(),product.GetProperty("quantity").GetInt64());
+        });
         report("导入工业配方、工时与技能");
         using var job=Insert("blueprint_activities",3);
         using var mat=Insert("activity_materials",4);
@@ -134,7 +150,7 @@ internal sealed partial class Sync
             SELECT (SELECT count(*) FROM gates)>=10000 AND (SELECT count(*) FROM solar_systems)>=5000
               AND (SELECT count(*) FROM blueprint_activities WHERE activity='manufacturing')>=4000
               AND EXISTS(SELECT 1 FROM activity_materials WHERE activity='reaction')
-              AND EXISTS(SELECT 1 FROM activity_skills)
+              AND EXISTS(SELECT 1 FROM activity_skills) AND EXISTS(SELECT 1 FROM type_materials)
               AND NOT EXISTS(SELECT 1 FROM gates g LEFT JOIN solar_systems a ON a.system_id=g.origin
                   LEFT JOIN solar_systems b ON b.system_id=g.dest WHERE a.system_id IS NULL OR b.system_id IS NULL)
             """;

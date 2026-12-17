@@ -1,6 +1,6 @@
 <Window x:Class="Dealer.Shell" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:p="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
- Title="EVE 工具集   ·   C# Preview 0.9.8" Width="1240" Height="780" MinWidth="670" MinHeight="450"
+ Title="EVE 工具集   ·   C# Preview 0.9.9" Width="1240" Height="780" MinWidth="670" MinHeight="450"
  WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" FontSize="14" Background="{DynamicResource B0B1220}" Foreground="{DynamicResource BE5EDF7}">
  <Window.Resources>
   <Style TargetType="Button">

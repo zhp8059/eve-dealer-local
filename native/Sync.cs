@@ -22,7 +22,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         for(int attempt=0;;attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,url);
-            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.8 (+https://github.com/zhp8059/eve-dealer-local)");
+            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.9 (+https://github.com/zhp8059/eve-dealer-local)");
             if(url.StartsWith("https://esi.")) req.Headers.Add("X-Compatibility-Date","2026-08-18");
             var res = await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,stop);
             if(res.IsSuccessStatusCode) return res;
@@ -59,7 +59,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
                 if(!ids.Add(id)) throw new InvalidDataException("物品重复");
                 decimal size=r.TryGetProperty("packagedVolume",out var p)?p.GetDecimal():0;
                 if(size<=0 && r.TryGetProperty("volume",out var v)) size=v.GetDecimal();
-                items.Add(new(id,title,en,groups[r.GetProperty("groupID").GetInt32()],size));
+                items.Add(new(id,title,en,groups[r.GetProperty("groupID").GetInt32()],size){Portion=r.TryGetProperty("portionSize",out var portion)?portion.GetInt32():1});
             }
         }
         if(items.Count<50000) throw new InvalidDataException("SDE 物品数量不足");
