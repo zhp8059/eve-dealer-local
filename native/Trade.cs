@@ -74,7 +74,11 @@ internal static class Trade
     {
         Dictionary<int,Deal> loaded=[];
         PriorityQueue<Deal,(decimal,int)> queue=new();
-        foreach(var d in first)queue.Enqueue(d,(-d.Density,d.Item.Id));
+        foreach(var d in first)
+        {
+            token.ThrowIfCancellationRequested();
+            queue.Enqueue(d,(-d.Density,d.Item.Id));
+        }
         while(remaining.Cash>0 && remaining.Cargo>0 && queue.TryDequeue(out var row,out _))
         {
             token.ThrowIfCancellationRequested();
@@ -97,7 +101,7 @@ internal static class Trade
     }
 
     // Both books arrive in execution order. Roll back the whole bid if its minimum cannot be met.
-    public static Deal? Match(Item item, List<Order> asks, List<Order> bids, Limits p, decimal avg,long after=-1)
+    public static Deal? Match(Item item, List<Order> asks, List<Order> bids, Limits p, decimal avg,long after=-1,CancellationToken token=default)
     {
         if (item.Size <= 0 || asks.Count == 0) return null;
         decimal room = decimal.Floor(p.Cargo / item.Size), slip = p.Slip / 100;
@@ -106,10 +110,12 @@ internal static class Trade
         int i = 0;
         foreach (var bid in bids)
         {
+            token.ThrowIfCancellationRequested();
             var before = (i, left, qty, cost, net, purchases, sales);
             long need = bid.Qty;
             while (need > 0 && room > qty && i < asks.Count)
             {
+                token.ThrowIfCancellationRequested();
                 var ask = asks[i];
                 decimal unit = ask.Price * (1 + slip) + item.Size * p.Freight;
                 decimal gain = bid.Price * (1 - slip) * (1 - p.Tax / 100) - unit;

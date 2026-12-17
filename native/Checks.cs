@@ -7,6 +7,38 @@ namespace Dealer;
 
 internal static class Checks
 {
+    static void CheckMarginal(Item item,Limits limits)
+    {
+        Deal? Quote(Item x,Limits p,long after)=>Trade.Match(x,[new(1,1),new(3,2),new(5,2)],[new(10,5)],p,0,after);
+        var start=Quote(item,limits,0)!;
+        var other=Quote(item with {Id=35},limits,0)!;
+        var one=Trade.Marginal([start],limits,Quote,default).Single();
+        if(one is not {Qty:5,Cost:17,Net:33})throw new InvalidOperationException("marginal append");
+        var tie=Trade.Marginal([other,start],limits with {Cargo=1},Quote,default).Single();
+        if(tie.Item.Id!=item.Id)throw new InvalidOperationException("marginal tie");
+        if(Quote(item,limits with {MinNet=20},0)?.Qty!=3)throw new InvalidOperationException("minimum batch profit");
+        var rollback=Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],limits,0,0);
+        if(rollback is not {Qty:2,Net:10})throw new InvalidOperationException("marginal bid rollback");
+        foreach(int cash in new[]{1,2,5,10,17,32,34})
+        foreach(int cargo in new[]{1,3,6,10})
+        {
+            var rows=Trade.Marginal([other,start],limits with {Cash=cash,Cargo=cargo},Quote,default);
+            if(rows.Sum(x=>x.Cost)>cash || rows.Sum(x=>x.Space)>cargo || rows.DistinctBy(x=>x.Item.Id).Count()!=rows.Count)
+                throw new InvalidOperationException("marginal shared limits");
+        }
+        var asks=Enumerable.Range(1,1000).Select(i=>new Order(i,1)).ToList();
+        List<Order> bids=[new(1001,1000)];
+        var deep=limits with {Cash=500500,Cargo=1000};
+        Deal? Next(Item x,Limits p,long after)=>Trade.Match(x,asks,bids,p,0,after);
+        var clock=Stopwatch.StartNew();
+        var loaded=Trade.Marginal([Next(item,deep,0)!],deep,Next,default).Single();
+        if(loaded!=Trade.Match(item,asks,bids,deep,0))throw new InvalidOperationException("depth equivalence");
+        Console.WriteLine($"marginal-1000-ms={clock.ElapsedMilliseconds}");
+        try{Trade.Match(item,asks,bids,deep,0,0,new CancellationToken(true));}
+        catch(OperationCanceledException){return;}
+        throw new InvalidOperationException("depth cancellation");
+    }
+
     public static int Run(string[] args)
     {
         static void Require(bool ok, string test)
@@ -59,6 +91,7 @@ internal static class Checks
                 var tight=Trade.Marginal(firstSteps,p with {Cash=11},Step,default);
                 Require(tight.Sum(x=>x.Cost)==11 && tight.Sum(x=>x.Qty)==3,"marginal cash");
                 Require(Trade.Match(item,[new(1,1),new(2,3)],[new(10,4,3)],p,0,0)?.Qty==4,"marginal minimum");
+                CheckMarginal(item,p);
                 var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
                 Require(deal is { Qty:5, Cost:56, Net:19 }, "minimum rollback");
                 Require(Trade.Match(item,[new(10,5,4)],[new(15,3)],p,0)==null,"ask minimum");
@@ -857,6 +890,7 @@ internal static class Checks
                             stats.Comparison(7,today.AddDays(7)).Contains("无有效成交"),"adjacent history periods");
                         foreach(int strategy in new[]{1,2,3,4})
                         {
+                            Require(Data.Scan(file,[item],1,2,p with {MinNet=21},false,default,strategy).Deals.Count==0,"manifest filter");
                             var shipment=Data.Scan(file,[item],1,2,p,false,default,strategy);
                             Require(shipment.Deals.Single().Net==20 && shipment.Status.Contains("整单投入"),"fresh manifest");
                         }
