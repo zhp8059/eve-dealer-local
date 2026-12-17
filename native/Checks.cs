@@ -114,6 +114,19 @@ internal static class Checks
                         Require(Sync.ReadStatic(target,build).Length==types.Length && Sync.ReadStatic(target,build+1).Length==0,"static version");
                         var chain=Materials.Expand(target,681,2,10,1,false,null,target+".missing");
                         Require(chain.Purchases.Any(m=>m.Id==38 && m.Needed==155) && chain.Cost==null,"real chain missing prices");
+                        var study=Research.Read(target,681);
+                        Require(study.Me>0 && study.Te>0 && Research.Times(105,0,10,1).Sum()==256000 &&
+                            Research.Times(105,1,2,0.5m).Single()==72 && Research.Times(105,10,10,1).Length==0,"research increments");
+                        var researchPreview=w.ResearchWindow(w,681,study,8,16);
+                        researchPreview.ShowInTaskbar=false;
+                        researchPreview.Opacity=0;
+                        researchPreview.Show();
+                        var researchPanel=(System.Windows.Controls.DockPanel)researchPreview.Content;
+                        var researchText=(System.Windows.Controls.TextBox)researchPanel.Children[1];
+                        Require(researchText.Text.Contains("ME  8") && researchText.Text.Contains("TE  16"),"research preview");
+                        ((System.Windows.Controls.TextBox)((System.Windows.Controls.WrapPanel)researchPanel.Children[0]).Children[^1]).Text="0";
+                        Require(researchText.Text.Contains("倍率须"),"invalid research factor");
+                        researchPreview.Close();
                         var batch=Materials.Read(target,681,2,10,1,false,null);
                         Require(batch.Output==2 && batch.Rows.Any(m=>m.Id==38 && m.Needed==155 && m.Reference==null),"offline recipe");
                         if(args.Length>3)

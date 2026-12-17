@@ -413,6 +413,8 @@ public partial class Shell
         inputs.Children.Add(copy);
         var compare=new Button{Content="多层自产对比",Padding=new Thickness(8)};
         inputs.Children.Add(compare);
+        var research=new Button{Content="研究工时",Padding=new Thickness(8),Margin=new Thickness(4)};
+        inputs.Children.Add(research);
         var library=new ComboBox{Width=250,Margin=new Thickness(4),VerticalAlignment=VerticalAlignment.Center,
             IsTextSearchEnabled=true};
         if(instance==null)
@@ -470,6 +472,21 @@ public partial class Shell
             }
         }
         Clear();
+        research.Click+=async (_,_)=>{
+            if(instance!=null && instance.Kind!="原图 BPO"){result.Text="只有原图可研究。";return;}
+            if(!int.TryParse(id.Text,out var type)||type<=0||!int.TryParse(me.Text,out var currentMe)||currentMe is <0 or >10)
+            {result.Text="请填写蓝图类型 ID 和 0 至 10 的 ME。";return;}
+            int currentTe=instance?.Te??(library.SelectedItem as LibraryEntry)?.Te??0;
+            int originalRevision=revision;
+            research.IsEnabled=false;
+            try
+            {
+                var data=await Task.Run(()=>Research.Read(file,type));
+                if(win.IsVisible && revision==originalRevision)ResearchWindow(win,type,data,currentMe,currentTe).ShowDialog();
+            }
+            catch(Exception ex){if(revision==originalRevision)result.Text=ex.Message;}
+            finally{research.IsEnabled=true;}
+        };
         compare.Click+=async (_,_)=>await Run(true);
         calculate.Click+=async (_,_)=>await Run(false);
         async Task Run(bool expand)
