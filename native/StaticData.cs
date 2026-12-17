@@ -44,6 +44,12 @@ internal sealed partial class Sync
             stop.ThrowIfCancellationRequested();
             if(ReadStatic(temp,build).Length!=items.Length)throw new InvalidDataException("物品回读失败");
             stop.ThrowIfCancellationRequested();
+            if(File.Exists(target) && new FileInfo(target).Length>0)
+            {
+                report("备份并验证上一版 SDE");
+                Backup.SaveStatic(target,report);
+            }
+            stop.ThrowIfCancellationRequested();
             File.Move(temp,target,true);
             return items;
         }

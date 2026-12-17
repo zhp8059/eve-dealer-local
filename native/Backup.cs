@@ -46,6 +46,37 @@ internal static class Backup
             page*ReadSize("PRAGMA page_count"),page*ReadSize("PRAGMA freelist_count"));
     }
 
+    internal static string SaveStatic(string source,Action<string> report)
+    {
+        var folder=Directory.CreateDirectory(source+".backups");
+        if(folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("自动备份目录不能是链接。");
+        string name=$"auto-{DateTime.UtcNow:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}.db";
+        string saved=Path.Combine(folder.FullName,name);
+        try
+        {
+            Copy(source,saved,"独立 SDE 库");
+            if(Sync.ReadStatic(saved).Length==0)throw new InvalidDataException("物品目录为空。");
+        }
+        catch(Exception ex)
+        {
+            throw new IOException("旧 SDE 无法备份或回读，已停止替换。请检查磁盘空间及旧库，必要时先移走旧库。",ex);
+        }
+        try
+        {
+            var older=folder.GetFiles("auto-*.db")
+                .Where(f=>string.CompareOrdinal(f.Name,name)<0 &&
+                    System.Text.RegularExpressions.Regex.IsMatch(f.Name,@"^auto-[0-9]{21}-[a-f0-9]{32}\.db$"))
+                .OrderByDescending(f=>f.Name,StringComparer.Ordinal).Skip(6);
+            foreach(var old in older)old.Delete();
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+        {
+            report("已备份，部分旧自动副本未能清理："+ex.Message);
+        }
+        return saved;
+    }
+
     internal static DatabaseInfo Copy(string source,string destination,string expectedKind)
     {
         if(File.Exists(destination) || new[]{"-wal","-shm","-journal"}.Any(s=>File.Exists(destination+s)))

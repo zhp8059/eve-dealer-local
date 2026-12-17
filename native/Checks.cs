@@ -231,6 +231,22 @@ internal static class Checks
                             finally{System.IO.File.Delete(prices);}
                         }
                         Require(Backup.Inspect(target).Types==types.Length,"static db inspection");
+                        var folder=System.IO.Directory.CreateDirectory(target+".backups");
+                        try
+                        {
+                            string manual=System.IO.Path.Combine(folder.FullName,"auto-manual.db");
+                            System.IO.File.WriteAllText(manual,"keep");
+                            for(int i=0;i<8;i++)
+                                System.IO.File.WriteAllText(System.IO.Path.Combine(folder.FullName,$"auto-{i:D21}-{Guid.NewGuid():N}.db"),"old");
+                            string saved=Backup.SaveStatic(target,_=>{});
+                            Require(folder.GetFiles().Length==8 && System.IO.File.ReadAllText(manual)=="keep" &&
+                                Sync.ReadStatic(saved,build).Length==types.Length,"verified SDE retention and manual isolation");
+                        }
+                        finally
+                        {
+                            foreach(var copy in folder.GetFiles())copy.Delete();
+                            folder.Delete();
+                        }
                         var products=Appraisal.Refine(target,new(){[1230]=250,[18]=200},50,[],default);
                         Require(products.Count==3 && products[1230]==50 && products[34]==574 && products[36]==70,"refining aggregate");
                         var simulation=new Refining(5,5,5,0,1.04m,null);
