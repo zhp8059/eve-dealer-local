@@ -174,6 +174,24 @@ public partial class Shell
         }).ToArray();
     }
 
+    internal static async Task<int> FillHistory(string file,int type,Func<int,int,Task<HistorySeries>> download,
+        Action<string> progress,CancellationToken stop)
+    {
+        int updated=0,index=0;
+        foreach(var (hub,region) in Hubs)
+        {
+            stop.ThrowIfCancellationRequested();
+            progress($"正在检查 {hub} · {++index}/{Hubs.Count}");
+            var cache=Sync.CachedHistory(file,region,type);
+            var now=DateTimeOffset.UtcNow;
+            if(cache!=null && cache.Fetched<=now && cache.Expires>now)continue;
+            stop.ThrowIfCancellationRequested();
+            await download(region,type);
+            updated++;
+        }
+        return updated;
+    }
+
     internal Window HistoryWindow(Item selected,string file)
     {
         var hubPicker=new ComboBox{ItemsSource=Hubs.Keys.ToArray(),SelectedItem=Destination.SelectedItem,
@@ -196,6 +214,8 @@ public partial class Shell
         var range=new StackPanel{Orientation=Orientation.Horizontal};
         range.Children.Add(new Label{Content="星域对比与趋势图天数",Target=period,Foreground=Foreground});
         range.Children.Add(period);
+        var fill=new Button{Content="补齐五大星域",Margin=new Thickness(8,0,0,0),IsEnabled=false};
+        range.Children.Add(fill);
         details.Children.Add(range);
         var comparison=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,Background=Table.Background,Foreground=Table.Foreground,
             RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
@@ -205,6 +225,8 @@ public partial class Shell
             comparison.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(key){StringFormat=format,TargetNullValue="—"},Width=width});
         var compare=new Expander{Header="五大星域对比 · 仅读本地缓存",Content=comparison,Foreground=Foreground};
         details.Children.Add(compare);
+        var batchStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};
+        details.Children.Add(batchStatus);
         int revision=0;
         async Task Compare()
         {
@@ -258,11 +280,12 @@ public partial class Shell
                 summary.Text+="\n"+series.Comparison(days,today);
             if(path!=Sync.Market)summary.Text+="\n当前使用旧库行情，新增历史仅用于独立行情库。";
         }
-        async Task LoadHub()
+        async Task LoadHub(bool online=true)
         {
             pending?.Cancel();
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
             pending=timeout;
+            fill.IsEnabled=false;
             string hub=(string)hubPicker.SelectedItem;
             int region=Hubs[hub];
             win.Title=$"{selected.Name} · {hub} 所在星域成交";
@@ -270,7 +293,7 @@ public partial class Shell
             table.ItemsSource=null;
             chart.Children.Clear();
             legend.Text="";
-            scroll.ScrollToTop();
+            if(online)scroll.ScrollToTop();
             try
             {
                 summary.Text="正在读取历史成交，关闭窗口可取消。";
@@ -279,10 +302,14 @@ public partial class Shell
                 if(cache!=null)
                 {
                     Render(cache);
-                    if(cache.Expires>DateTimeOffset.UtcNow)return;
-                    summary.Text+="\n缓存过期，正在刷新…";
+                    if(cache.Fetched<=DateTimeOffset.UtcNow && cache.Expires>DateTimeOffset.UtcNow)return;
+                    summary.Text+=online?"\n缓存过期，正在刷新…":"\n缓存过期或时间异常。";
                 }
-                if(file!=Sync.Market)return;
+                if(!online || file!=Sync.Market)
+                {
+                    if(cache==null)summary.Text="尚无本地成交记录。";
+                    return;
+                }
                 var sync=new Sync(_=>{},timeout.Token);
                 var data=await Task.Run(()=>sync.DownloadHistory(region,selected.Id),timeout.Token);
                 timeout.Token.ThrowIfCancellationRequested();
@@ -292,8 +319,36 @@ public partial class Shell
             }
             catch(OperationCanceledException){if(pending==timeout)summary.Text+="\n刷新已取消或超时。";}
             catch(Exception ex){if(pending==timeout)summary.Text+="\n历史成交刷新失败，保留原缓存。"+ex.Message;}
-            finally{if(pending==timeout)pending=null;}
+            finally{if(pending==timeout){pending=null;fill.IsEnabled=file==Sync.Market;}}
         }
+        fill.Click+=async (_,_)=>{
+            if(pending!=null){pending.Cancel();return;}
+            using var batch=new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            pending=batch;
+            hubPicker.IsEnabled=false;
+            fill.Content="取消补齐";
+            compare.IsExpanded=true;
+            var progress=new Progress<string>(text=>{if(pending==batch)batchStatus.Text=text;});
+            var service=new Sync(_=>{},batch.Token);
+            try
+            {
+                int updated=await Task.Run(()=>FillHistory(file,selected.Id,service.DownloadHistory,
+                    ((IProgress<string>)progress).Report,batch.Token),batch.Token);
+                batchStatus.Text=$"已检查五大星域 · 新下载 {updated} 个 · 复用 {Hubs.Count-updated} 个";
+            }
+            catch(OperationCanceledException){batchStatus.Text="已取消或超时，保留已完成的星域。";}
+            catch(Exception ex){batchStatus.Text="补齐中断，已完成的星域已保存。"+ex.Message;}
+            finally
+            {
+                pending=null;
+                hubPicker.IsEnabled=true;
+                fill.Content="补齐五大星域";
+            }
+            if(!win.IsVisible)return;
+            if(path==Sync.Market)InvalidateDeals();
+            await Compare();
+            if(win.IsVisible && pending==null)await LoadHub(false);
+        };
         win.Loaded+=async (_,_)=>await LoadHub();
         hubPicker.SelectionChanged+=async (_,_)=>await LoadHub();
         return win;

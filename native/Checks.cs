@@ -762,6 +762,22 @@ internal static class Checks
                             Shell.CompareHistory(file,34,7).Single(r=>r.Hub=="多迪谢") is {Volume:0,Price:null},"regional sales period");
                         Require(regions.Length==5 && regions.Single(r=>r.Hub=="吉他") is {Volume:150,Price:5} &&
                             regions.Single(r=>r.Hub=="赫克") is {Volume:null,Price:null,State:"未缓存"},"regional sales cache isolation");
+                        var requestedRegions=new List<int>();
+                        Task<HistorySeries> SampleDownload(int region,int type)
+                        {
+                            requestedRegions.Add(region);
+                            return Task.FromResult(Sync.CachedHistory(file,10000002,type)!);
+                        }
+                        int filled=await Shell.FillHistory(file,34,SampleDownload,_=>{},default);
+                        Require(filled==requestedRegions.Distinct().Count() && filled>=2 &&
+                            !requestedRegions.Contains(10000002) && !requestedRegions.Contains(10000032),"skip current history");
+                        using(var interrupted=new CancellationTokenSource())
+                        {
+                            requestedRegions.Clear();
+                            try{await Shell.FillHistory(file,34,SampleDownload,_=>interrupted.Cancel(),interrupted.Token);}
+                            catch(OperationCanceledException){}
+                            Require(requestedRegions.Count==0,"cancel batch history");
+                        }
                         var historyWin=w.HistoryWindow(item,file);
                         historyWin.Opacity=0;
                         historyWin.ShowInTaskbar=false;
