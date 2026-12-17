@@ -17,18 +17,20 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
     public bool Matches(string query)=>query.Length==0 || Name.Contains(query,StringComparison.OrdinalIgnoreCase)
         || Place.Contains(query,StringComparison.OrdinalIgnoreCase)||Owner.Contains(query,StringComparison.OrdinalIgnoreCase)
         || Type.ToString()==query || Id.ToString()==query;
-    public static List<Holding> Read(string file,long? characterId=null)
+    public static List<Holding> Read(string file,long? characterId=null,bool blueprints=false)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
-        return Read(tx,characterId);
+        return Read(tx,characterId,blueprints);
     }
 
-    internal static List<Holding> Read(SqliteTransaction tx,long? characterId=null)
+    internal static List<Holding> Read(SqliteTransaction tx,long? characterId=null,bool blueprints=false)
     {
         using var cmd=tx.Connection!.CreateCommand();
         cmd.Transaction=tx;
         if(characterId is <=0)throw new ArgumentOutOfRangeException(nameof(characterId));
+        if(blueprints && !characterId.HasValue)throw new ArgumentException("请指定角色");
+        cmd.Parameters.AddWithValue("$bp",blueprints);
         cmd.Parameters.AddWithValue("$scope",characterId.HasValue?"char:"+characterId.Value:DBNull.Value);
         void Each(string sql,Action<SqliteDataReader> read)
         {
@@ -53,7 +55,7 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
         Dictionary<(string,long),string> jobs=[];
         Each("""
             SELECT scope,blueprint_id,coalesce(activity,'')||' · '||status FROM industry_jobs
-            WHERE $scope IS NULL AND blueprint_id IS NOT NULL AND status IN ('active','paused','ready')
+            WHERE ($scope IS NULL OR ($bp=1 AND scope=$scope)) AND blueprint_id IS NOT NULL AND status IN ('active','paused','ready')
             """,r=>jobs[(r.GetString(0),r.GetInt64(1))]=r.GetString(2));
         Dictionary<(string,long),(long Parent,string Label)> containers=[];
         Each("""
@@ -81,8 +83,8 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
         Each("""
             SELECT scope,item_id,h.type_id,coalesce(t.name,t.name_en,cast(h.type_id AS TEXT)),quantity,me,te,runs,
             coalesce(location_id,0),coalesce(location_flag,''),coalesce(fetched_at,0),bp FROM
-            (SELECT scope,item_id,type_id,quantity,material_efficiency me,time_efficiency te,runs,location_id,location_flag,fetched_at,1 bp FROM blueprints WHERE $scope IS NULL
-            UNION ALL SELECT scope,item_id,type_id,quantity,NULL,NULL,NULL,location_id,location_flag,fetched_at,0 FROM assets WHERE $scope IS NULL OR scope=$scope) h
+            (SELECT scope,item_id,type_id,quantity,material_efficiency me,time_efficiency te,runs,location_id,location_flag,fetched_at,1 bp FROM blueprints WHERE $scope IS NULL OR ($bp=1 AND scope=$scope)
+            UNION ALL SELECT scope,item_id,type_id,quantity,NULL,NULL,NULL,location_id,location_flag,fetched_at,0 FROM assets WHERE $scope IS NULL OR ($bp=0 AND scope=$scope)) h
             LEFT JOIN types t ON t.type_id=h.type_id
             """,r=>{
             string scope=r.GetString(0);
@@ -116,10 +118,11 @@ public partial class Shell
         finally{HoldingsButton.IsEnabled=true;}
     }
 
-    internal Window HoldingsWindow(List<Holding> rows,string? file=null,Character? personal=null)
+    internal Window HoldingsWindow(List<Holding> rows,string? file=null,Character? personal=null,bool blueprints=false)
     {
-        if(personal!=null && rows.Any(h=>h.Scope!="char:"+personal.Id || h.Kind!="资产"))
-            throw new System.IO.InvalidDataException("个人资产归属不一致");
+        if(blueprints && personal==null)throw new ArgumentException("请指定角色");
+        if(personal!=null && rows.Any(h=>h.Scope!="char:"+personal.Id || (h.Kind=="资产")==blueprints))
+            throw new System.IO.InvalidDataException("个人快照归属或类型不一致");
         var panel=new DockPanel{Margin=new Thickness(18)};
         var win=new Window{Owner=this,Title="蓝图库与库存  ·  本地只读快照",Content=panel,
             Width=Math.Min(1320,SystemParameters.WorkArea.Width),Height=Math.Min(750,SystemParameters.WorkArea.Height),
@@ -166,8 +169,8 @@ public partial class Shell
         filters.Children.Add(schedule);
         if(personal!=null)
         {
-            win.Title=$"{personal.Name} · {personal.Id} · 个人资产只读快照";
-            kind.SelectedIndex=4;
+            win.Title=$"{personal.Name} · {personal.Id} · {(blueprints?"个人蓝图与占用":"个人资产")}只读快照";
+            kind.SelectedIndex=blueprints?0:4;
             kind.Visibility=owners.Visibility=calculate.Visibility=schedule.Visibility=Visibility.Collapsed;
         }
         schedule.Click+=(_,_)=>{

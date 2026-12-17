@@ -92,3 +92,7 @@ EXE SHA256 E70FB8300F36A2845CC27B1349DB38859C7ECA66605C3F521F90DE253F7D4A80。�
 ### 0.9.62 内部测试
 
 EXE SHA256 1B20A6D55B67ADC7E70371C9931FEC24A85850DC971F403AD7E1AA7E3C2016A1。默认调度 10/10 通过，退出 0、PASS、47 条交易基线匹配。输入及 EXE 摘要前后一致。两个角色与军团共用相同实例 ID 的离线样本验证个人资产、容器位置、空结果和 WPF 单角色列表。全库库存、蓝图和排程回归通过。未实测在线登录、真实私人数据、人工缩放及独立 Windows。历史间歇故障仍阻断发布。
+
+### 0.9.63 内部测试
+
+EXE SHA256 1FDCD2F62F91404AFCAFE009D0FBD360EBF47083707F5BA6DD48287CBBB8A9E2。默认调度 8/10 通过，退出 0、PASS、47 条交易基线匹配。输入及 EXE 摘要前后一致。第 1 次物品与分组解析时 JsonDocument.TryGetNamedPropertyValue 越界。第 4 次 blueprints.jsonl 第 1836 行写入 activity_skills 出现 SQLite Error 11。两次退出 1。成功运行验证两角色共用蓝图 ID 时占用、流程及位置隔离，空列表、错误角色拒绝、全库和个人资产回归。未实测在线登录、真实私人数据、人工缩放及独立 Windows。历史间歇故障仍阻断发布。

@@ -524,6 +524,21 @@ internal static class Checks
                         var personalGrid=((Controls.DockPanel)personalView.Content).Children.OfType<Controls.DataGrid>().Single();
                         Require(personalGrid.Items.Count==1 && personalGrid.Items[0] is Holding {Scope:"char:2"},"personal asset view");
                         personalView.Close();
+                        var firstPrints=Holding.Read(file,1,blueprints:true);
+                        var secondPrints=Holding.Read(file,2,blueprints:true);
+                        Require(firstPrints.Count==2 && firstPrints.All(x=>x.Scope=="char:1") &&
+                            firstPrints.Single(x=>x.Id==30).Job.Contains("制造") && firstPrints.Single(x=>x.Id==31).Runs==0 &&
+                            secondPrints.Single() is {Scope:"char:2",Id:30,Site:77,Runs:7,Job:"无已知占用"} &&
+                            Holding.Read(file,999,blueprints:true).Count==0,"personal blueprint jobs");
+                        var pilot=new Character(2,"B","",1,1,null);
+                        var printView=w.HoldingsWindow(secondPrints,personal:pilot,blueprints:true);
+                        var printGrid=((Controls.DockPanel)printView.Content).Children.OfType<Controls.DataGrid>().Single();
+                        Require(printGrid.Items.Count==1 && printGrid.Items[0] is Holding {Runs:7},"personal blueprint view");
+                        printView.Close();
+                        bool mixedRejected=false;
+                        try{w.HoldingsWindow(firstPrints,personal:pilot,blueprints:true);}
+                        catch(System.IO.InvalidDataException){mixedRejected=true;}
+                        Require(mixedRejected,"reject another character snapshot");
                         var original=holdings.Single(h=>h.Kind=="原图 BPO");
                         Require(original.Remaining=="无限" && original.Job.Contains("制造") &&
                             original.Place=="吉他 / 四号站 / 容器 #11 · 外 / 容器 #10 · 内 / 库","nested BPO");
