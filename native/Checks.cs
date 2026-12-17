@@ -759,6 +759,11 @@ internal static class Checks
                         var today=DateOnly.FromDateTime(DateTime.UtcNow);
                         var stats=new HistorySeries([new(today,5,10),new(today.AddDays(-6),15,2),new(today.AddDays(-7),8,60)],default,default);
                         Require(stats.Summary(7,today)==(20L,4m),"weighted history");
+                        var plot=new System.Windows.Controls.Canvas();
+                        plot.Arrange(new System.Windows.Rect(0,0,630,114));
+                        Require(stats.Plot(plot,7,today).Contains("2/7") && plot.Children.Count==4 &&
+                            stats.Plot(plot,30,today).Contains("3/30") && plot.Children.Count==7 &&
+                            stats.Plot(plot,7,today.AddDays(7)).Contains("无成交") && plot.Children.Count==0,"history chart gaps and reset");
                         var trend=stats.Comparison(7,today);
                         Require(trend.Contains("+150") && trend.Contains("-93") &&
                             stats.Comparison(30,today).Contains("上期无有效成交") &&

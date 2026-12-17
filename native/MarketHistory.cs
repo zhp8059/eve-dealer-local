@@ -5,12 +5,47 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Shapes;
 
 namespace Dealer;
 
 internal record MarketDay(DateOnly Day,long Volume,decimal Average);
 internal record HistorySeries(List<MarketDay> Days,DateTimeOffset Fetched,DateTimeOffset Expires)
 {
+    internal string Plot(Canvas chart,int days,DateOnly today)
+    {
+        chart.Children.Clear();
+        var start=today.AddDays(1-days);
+        var sample=Days.Where(d=>d.Day>=start && d.Day<=today && d.Volume>0).OrderBy(d=>d.Day).ToArray();
+        if(sample.Length==0)return "所选时段无成交";
+        decimal low=sample.Min(d=>d.Average),high=sample.Max(d=>d.Average);
+        long peak=sample.Max(d=>d.Volume);
+        double step=chart.ActualWidth/days;
+        Point? previous=null;
+        DateOnly prior=default;
+        foreach(var d in sample)
+        {
+            double x=(d.Day.DayNumber-start.DayNumber+0.5)*step;
+            double y=high==low?34:62-56*(double)((d.Average-low)/(high-low));
+            double height=Math.Max(1,40d*d.Volume/peak);
+            string tip=$"{d.Day:yyyy-MM-dd} UTC · 均价 {d.Average:N2} ISK · 成交 {d.Volume:N0}";
+            var bar=new Rectangle{Width=step*.75,Height=height,Fill=Brushes.SteelBlue,ToolTip=tip};
+            Canvas.SetLeft(bar,x-bar.Width/2);
+            Canvas.SetTop(bar,110-height);
+            chart.Children.Add(bar);
+            if(previous is Point p && prior.AddDays(1)==d.Day)
+                chart.Children.Add(new Line{X1=p.X,Y1=p.Y,X2=x,Y2=y,Stroke=Brushes.DarkOrange,StrokeThickness=2,IsHitTestVisible=false});
+            var dot=new Ellipse{Width=6,Height=6,Fill=Brushes.DarkOrange,ToolTip=tip};
+            Canvas.SetLeft(dot,x-3);
+            Canvas.SetTop(dot,y-3);
+            chart.Children.Add(dot);
+            prior=d.Day;
+            previous=new Point(x,y);
+        }
+        return $"{start:MM-dd} 至 {today:MM-dd} · 均价 {low:N2}–{high:N2} ISK · 单日峰值 {peak:N0} · 有成交 {sample.Length}/{days} 天";
+    }
+
     internal string Comparison(int days,DateOnly today)
     {
         var current=Summary(days,today);
@@ -124,10 +159,28 @@ public partial class Shell
         var panel=new DockPanel{Margin=new Thickness(18)};
         var win=new Window{Owner=this,Content=panel,Title=$"{selected.Name} · {hub} 所在星域成交",Background=Background,
             Foreground=Foreground,FontFamily=FontFamily,FontSize=14,WindowStartupLocation=WindowStartupLocation.CenterOwner,
-            Width=Math.Min(730,SystemParameters.WorkArea.Width),Height=Math.Min(620,SystemParameters.WorkArea.Height)};
+            Width=Math.Min(730,SystemParameters.WorkArea.Width),Height=Math.Min(820,SystemParameters.WorkArea.Height)};
         var summary=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)};
         DockPanel.SetDock(summary,Dock.Top);
         panel.Children.Add(summary);
+        var period=new ComboBox{ItemsSource=new[]{7,30,90},SelectedIndex=1,Width=70,HorizontalAlignment=HorizontalAlignment.Left};
+        var chart=new Canvas{Height=114,ClipToBounds=true};
+        var legend=new TextBlock{TextWrapping=TextWrapping.Wrap};
+        var graphs=new StackPanel();
+        graphs.Children.Add(period);
+        graphs.Children.Add(chart);
+        graphs.Children.Add(legend);
+        var trends=new Expander{Header="成交趋势 · 选择天数 · 橙线为日均价，蓝柱为成交量",Content=graphs,IsExpanded=win.Height>=700,Foreground=Foreground};
+        DockPanel.SetDock(trends,Dock.Top);
+        panel.Children.Add(trends);
+        HistorySeries? displayed=null;
+        void Draw()
+        {
+            if(displayed!=null && period.SelectedItem is int days)
+                legend.Text=displayed.Plot(chart,days,DateOnly.FromDateTime(DateTime.UtcNow));
+        }
+        chart.SizeChanged+=(_,_)=>Draw();
+        period.SelectionChanged+=(_,_)=>Draw();
         var table=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,Background=Table.Background,Foreground=Table.Foreground,
             RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
             ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
@@ -138,6 +191,8 @@ public partial class Shell
         win.Closed+=(_,_)=>timeout.Cancel();
         void Render(HistorySeries series)
         {
+            displayed=series;
+            Draw();
             table.ItemsSource=series.Days;
             summary.Text=$"ESI 星域数据 · 采集于 {series.Fetched.LocalDateTime:yyyy-MM-dd HH:mm} · 非单站成交";
             var today=DateOnly.FromDateTime(DateTime.UtcNow);
