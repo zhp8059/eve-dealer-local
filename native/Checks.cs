@@ -140,6 +140,10 @@ internal static class Checks
                             quotes[1] is {Copies:1,Surplus:0,MeDelta:2,TeDelta:10} &&
                             quotes[2] is {Copies:1,Surplus:3,MeDelta:-1} &&
                             trial.Compare(trial.Products.Single(),int.MaxValue,0,1)[0].Surplus==1,"invention whole copies and modifiers");
+                        Require(quotes[0].WithLimit(3) is {Completion: >0.499999999999 and <0.500000000001,Budget:360} &&
+                            quotes[0].WithLimit(1).Completion==0 && quotes[2].WithLimit(5).Budget==null &&
+                            (quotes[0] with {Copies=5000}).WithLimit(9999).Completion is >0.499999 and <0.500001 &&
+                            (quotes[0] with {Chance=1}).WithLimit(2).Completion==1,"attempt budget and binomial tail");
                         Require(trial.Compare(trial.Products.Single(),1,0,2)[1].Chance==1,"invention cap");
                         using(var lookup=Data.Open(target))
                         using(var find=lookup.CreateCommand())
@@ -164,6 +168,12 @@ internal static class Checks
                             comparison.SelectedIndex=1;
                             var quoteDetail=(System.Windows.Controls.TextBlock)((System.Windows.Controls.DockPanel)dialog.Content).Children[^2];
                             Require(quoteDetail.Text.Contains("加速装置") && quoteDetail.Text.Contains("TE +10"),"decryptor selection");
+                            var inventionBar=(System.Windows.Controls.WrapPanel)((System.Windows.Controls.DockPanel)dialog.Content).Children[0];
+                            var maxAttempts=inventionBar.Children.OfType<System.Windows.Controls.TextBox>().Last();
+                            maxAttempts.Text="10001";
+                            Require(comparison.Items.Count==0,"invalid attempt limit");
+                            maxAttempts.Text="1";
+                            Require(comparison.Items.Count==9 && comparison.Items.Cast<InventionQuote>().All(x=>Math.Abs(x.Completion!.Value-(double)x.Chance)<1e-10),"single attempt");
                             Console.WriteLine($"invention={sourceId} products={sampleInvention.Products.Count}");
                             dialog.Close();
                         }

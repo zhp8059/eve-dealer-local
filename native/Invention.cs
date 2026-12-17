@@ -10,7 +10,41 @@ internal record Invented(string Name,int Runs,decimal Probability)
     public override string ToString()=>Name;
 }
 internal record InventionQuote(string Decoder,decimal Chance,int Runs,decimal? Attempt,decimal? PerRun,decimal? Allocated,decimal? Whole,
-    int Copies,long Surplus,decimal Attempts,int MeDelta,int TeDelta);
+    int Copies,long Surplus,decimal Attempts,int MeDelta,int TeDelta)
+{
+    public double? Completion {get;init;}
+    public decimal? Budget {get;init;}
+
+    internal InventionQuote WithLimit(int limit)
+    {
+        if(limit is <1 or >10000)throw new ArgumentException("尝试上限须为 1 至 10000 的整数。");
+        return this with {Completion=Probability(limit),Budget=Attempt*limit};
+    }
+
+    double Probability(int n)
+    {
+        if(Copies>n)return 0;
+        if(Chance==1)return 1;
+        // Relative binomial weights from the mode avoid underflow at large n.
+        int mode=(int)decimal.Floor((n+1)*Chance);
+        double odds=(double)(Chance/(1-Chance));
+        double sum=1,tail=mode>=Copies?1:0,weight=1;
+        for(int i=mode;i>0;i--)
+        {
+            weight*=i/((n-i+1)*odds);
+            sum+=weight;
+            if(i-1>=Copies)tail+=weight;
+        }
+        weight=1;
+        for(int i=mode;i<n;i++)
+        {
+            weight*=(n-i)*odds/(i+1);
+            sum+=weight;
+            if(i+1>=Copies)tail+=weight;
+        }
+        return tail/sum;
+    }
+}
 internal record Invention(List<Invented> Products,List<Material> Inputs,Dictionary<int,decimal?> Prices,string Source)
 {
     // Same type IDs and modifiers as app/dealer/invention.py.
@@ -144,6 +178,8 @@ public partial class Shell
         var runs=Field("目标流程","1");
         var skill=Field("手填倍率","1");
         var extra=Field("每次拷贝及安装费 ISK","0");
+        var limit=Field("尝试上限","10");
+        limit.ToolTip="1 至 10000 次，假设每次独立且成功率不变";
         var pilot=new ComboBox{Width=220,Margin=new Thickness(4)};
         pilot.Items.Add("查看技能要求");
         pilot.SelectedIndex=0;
@@ -173,6 +209,7 @@ public partial class Shell
             RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
             HeadersVisibility=DataGridHeadersVisibility.Column,ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
         foreach(var (label,key,width,format) in new[]{("解码器","Decoder",158,""),("成功率","Chance",100,"P2"),("每张流程","Runs",95,"N0"),
+            ("达标概率","Completion",110,"P2"),("预算上限 ISK","Budget",150,"N2"),
             ("单次成本","Attempt",135,"N2"),("每流程期望","PerRun",145,"N2"),("目标分摊","Allocated",145,"N2"),("整张期望总额","Whole",165,"N2")})
             grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key){TargetNullValue="缺价",StringFormat=format}});
         var details=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
@@ -204,11 +241,12 @@ public partial class Shell
                     (!usePilot && !decimal.TryParse(skill.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out multiplier)) ||
                     !decimal.TryParse(extra.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var cost))
                     throw new ArgumentException("请检查流程、倍率和费用，小数使用英文句点。");
-                var rows=data.Compare(selected,n,cost,multiplier);
+                if(!int.TryParse(limit.Text,out int attempts))throw new ArgumentException("请填写整数尝试上限。");
+                var rows=data.Compare(selected,n,cost,multiplier).Select(row=>row.WithLimit(attempts));
                 grid.ItemsSource=rows.OrderBy(x=>x.Whole??decimal.MaxValue).ToList();
                 grid.SelectedIndex=0;
                 note.Text=$"{data.Source} · {(usePilot?"角色":"手填")}倍率 {multiplier:0.######} · 单次材料："+string.Join("、",data.Inputs.Select(x=>$"{x.Name} × {x.Needed}"+(x.Reference==null?"（缺价）":"")))+
-                    "\n按整张期望总额排序，分摊仅计目标流程。费用默认 0，请补填。仅模拟，不保证成功，未计后续制造。";
+                    "\n达标概率按独立尝试计算，预算按用满上限估算。费用默认 0，请补填。未计后续制造。";
             }
             catch(Exception ex){note.Text=ex.Message;}
         }
@@ -222,7 +260,7 @@ public partial class Shell
         };
         automatic.Click+=(_,_)=>Refresh();
         product.SelectionChanged+=(_,_)=>Refresh();
-        foreach(var box in new[]{runs,skill,extra})box.TextChanged+=(_,_)=>Refresh();
+        foreach(var box in new[]{runs,skill,extra,limit})box.TextChanged+=(_,_)=>Refresh();
         Refresh();
         return win;
     }
