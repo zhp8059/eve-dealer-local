@@ -94,6 +94,7 @@ internal static class Checks
                             }
                             finally{System.IO.File.Delete(prices);}
                         }
+                        Require(Backup.Inspect(target).Types==types.Length,"static db inspection");
                         var direct=Operations.Read(target,true).Route("Jita","Amarr");
                         Console.WriteLine($"offline jumps={direct.Count-1}");
                         Require(direct.Count>1,"offline gates");
@@ -122,6 +123,31 @@ internal static class Checks
                                 """;
                             cmd.ExecuteNonQuery();
                         }
+                        string backup=file+".backup",restored=file+".restored";
+                        try
+                        {
+                            using var live=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString());
+                            live.Open();
+                            using var setup=live.CreateCommand();
+                            setup.CommandText="PRAGMA journal_mode=WAL; CREATE TABLE types(type_id);CREATE TABLE groups(group_id);INSERT INTO types VALUES(34);";
+                            setup.ExecuteNonQuery();
+                            var info=Backup.Inspect(file);
+                            Require(Backup.Copy(file,backup,info.Kind).Characters==2,"online backup");
+                            setup.CommandText="INSERT INTO types VALUES(35)";
+                            setup.ExecuteNonQuery();
+                            Require(Backup.Copy(backup,restored,info.Kind).Types==1 && Backup.Inspect(file).Types==2,"restore isolation");
+                            Require(Character.Read(restored).Single(c=>c.Id==2).Blueprints==2,"restored ownership");
+                            bool refused=false;
+                            try{Backup.Copy(file,restored,info.Kind);}catch(System.IO.IOException){refused=true;}
+                            Require(refused && Backup.Inspect(restored).Types==1,"no overwrite");
+                            System.IO.File.WriteAllText(backup,"invalid test file");
+                            bool invalid=false;
+                            try{Backup.Inspect(backup);}catch(Microsoft.Data.Sqlite.SqliteException){invalid=true;}
+                            Require(invalid,"reject damaged backup");
+                            setup.CommandText="DROP TABLE types; DROP TABLE groups; PRAGMA journal_mode=DELETE";
+                            setup.ExecuteNonQuery();
+                        }
+                        finally{System.IO.File.Delete(backup);System.IO.File.Delete(restored);}
                         var chars=Character.Read(file);
                         Require(chars.Count==2 && chars[0].Assets==1 && chars[0].Blueprints==0 &&
                             chars[1].Assets==0 && chars[1].Blueprints==2,"character isolation");

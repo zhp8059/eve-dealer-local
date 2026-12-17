@@ -1,6 +1,6 @@
 <Window x:Class="Dealer.Shell" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:p="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
- Title="EVE 工具集   ·   C# Preview 0.9.3" Width="1240" Height="780" MinWidth="670" MinHeight="450"
+ Title="EVE 工具集   ·   C# Preview 0.9.4" Width="1240" Height="780" MinWidth="670" MinHeight="450"
  WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" FontSize="14" Background="{DynamicResource B0B1220}" Foreground="{DynamicResource BE5EDF7}">
  <Window.Resources>
   <Style TargetType="Button">
@@ -53,6 +53,7 @@
    <Button x:Name="FinanceButton" Content="个人财务" Click="ShowFinance"/>
    <Button x:Name="OperationsButton" Content="军团与物流" Click="ShowOperations"/>
    <Button Content="角色管理" x:Name="CharactersButton" Click="ShowCharacters"/>
+   <Button Content="备份与恢复" Click="BackupWindow"/>
    <Button Content="切换主题" Click="Theme"/>
    <Button Content="紧凑行高" x:Name="Density" Click="ResizeRows"/>
    <TextBlock Text="搜索   Ctrl+F" VerticalAlignment="Center" Foreground="{DynamicResource B9CAFC5}" Margin="12,0"/>
