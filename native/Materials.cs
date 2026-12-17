@@ -13,11 +13,11 @@ internal record Material(int Id,string Name,long Base,long Needed,decimal? Refer
     public decimal? Value=>Reference*Needed;
 }
 
-internal record Batch(List<Material> Rows,string Product,long Output)
+internal record Batch(List<Material> Rows,string Product,long Output,string Source="旧库缓存均价")
 {
     internal string Estimate(decimal? sale,decimal fees,decimal installation,decimal freight)
     {
-        string summary=Materials.Summary(Rows);
+        string summary=Source+" · "+Materials.Summary(Rows);
         if(Output<=0)return summary+" · 无唯一确定产物，仅计算材料。";
         string title=$"{Product} × {Output:N0} · {summary}";
         if(Rows.Any(x=>x.Reference==null)) return title;
@@ -46,7 +46,7 @@ internal static class Materials
         return Math.Max(runs,checked((long)decimal.Ceiling((decimal)units*runs*(reaction?1m:1m-me/100m)*factor)));
     }
 
-    internal static Batch Read(string file,int blueprint,int runs,int me,decimal factor,bool reaction,Holding? instance,bool useStock=false)
+    internal static Batch Read(string file,int blueprint,int runs,int me,decimal factor,bool reaction,Holding? instance,bool useStock=false,string? priceFile=null)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
@@ -108,6 +108,8 @@ internal static class Materials
             using var r=cmd.ExecuteReader();
             while(r.Read())stock[r.GetInt32(0)]=r.GetInt64(1);
         }
+        bool independent=file==Sync.StaticFile || priceFile!=null;
+        var prices=independent?PublicPrices.Read(priceFile??Sync.PriceFile):null;
         cmd.CommandText=recipe;
         using var reader=cmd.ExecuteReader();
         List<Material> rows=[];
@@ -116,11 +118,12 @@ internal static class Materials
             long units=reader.GetInt64(2);
             decimal? price=reader.IsDBNull(3)?null:(decimal)reader.GetDouble(3);
             int id=reader.GetInt32(0);
+            if(independent)price=prices?.Values.GetValueOrDefault(id);
             long needed=Quantity(units,runs,me,factor,reaction);
             rows.Add(new(id,reader.GetString(1),units,needed,price>0?price:null,Math.Min(needed,stock.GetValueOrDefault(id))));
         }
         if(rows.Count==0) throw new ArgumentException("无对应材料配方，请检查蓝图类型 ID 和活动。");
-        return new(rows,product,output);
+        return new(rows,product,output,independent?(prices?.Note??"暂无全服均价，请同步当前路线"):"旧库缓存均价");
     }
 }
 

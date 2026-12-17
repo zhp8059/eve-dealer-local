@@ -158,6 +158,9 @@ public partial class Shell : Window
                 if(await Task.Run(service.UpdateTypes) is Item[] updated) localItems=updated;
             }
             catch(Exception ex) when(!source.IsCancellationRequested){errors.Add("SDE "+ex.Message);}
+            source.Token.ThrowIfCancellationRequested();
+            try{await Task.Run(service.UpdatePrices);}
+            catch(Exception ex) when(!source.IsCancellationRequested){errors.Add("市场均价 "+ex.Message);}
             foreach(string name in new[]{a,b})
             {
                 source.Token.ThrowIfCancellationRequested();

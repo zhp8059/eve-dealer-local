@@ -76,6 +76,24 @@ internal static class Checks
                         Require(Sync.ReadStatic(target,build).Length==types.Length && Sync.ReadStatic(target,build+1).Length==0,"static version");
                         var batch=Materials.Read(target,681,2,10,1,false,null);
                         Require(batch.Output==2 && batch.Rows.Any(m=>m.Id==38 && m.Needed==155 && m.Reference==null),"offline recipe");
+                        if(args.Length>3)
+                        {
+                            string prices=target+".prices";
+                            try
+                            {
+                                using var doc=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(args[3]));
+                                var saved=PublicPrices.Save(prices,doc.RootElement,null,default);
+                                var valued=Materials.Read(target,681,2,10,1,false,null,false,prices);
+                                Require(valued.Rows.Single(m=>m.Id==38).Value==155*saved.Values[38],"public average");
+                                Console.WriteLine($"prices={saved.Values.Count} material38={valued.Rows.Single(m=>m.Id==38).Value}");
+                                using var empty=System.Text.Json.JsonDocument.Parse("[]");
+                                bool failed=false;
+                                try{PublicPrices.Save(prices,empty.RootElement,null,default);}
+                                catch(System.IO.InvalidDataException){failed=true;}
+                                Require(failed && PublicPrices.Read(prices)?.Values[38]==saved.Values[38],"preserve valid prices");
+                            }
+                            finally{System.IO.File.Delete(prices);}
+                        }
                         var direct=Operations.Read(target,true).Route("Jita","Amarr");
                         Console.WriteLine($"offline jumps={direct.Count-1}");
                         Require(direct.Count>1,"offline gates");
