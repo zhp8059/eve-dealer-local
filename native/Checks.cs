@@ -754,6 +754,9 @@ internal static class Checks
                         using var sampleHistory=System.Text.Json.JsonDocument.Parse($"[{{\"date\":\"{stamp}\",\"average\":5,\"volume\":150}}]");
                         svc.SaveHistory(file,3,34,sampleHistory.RootElement,null);
                         svc.SaveHistory(file,10000002,34,sampleHistory.RootElement,null);
+                        var regions=Shell.CompareHistory(file,34);
+                        Require(regions.Length==5 && regions.Single(r=>r.Hub=="吉他") is {Volume:150,Price:5} &&
+                            regions.Single(r=>r.Hub=="赫克") is {Volume:null,Price:null,State:"未缓存"},"regional sales cache isolation");
                         var historyWin=w.HistoryWindow(item,file);
                         historyWin.Opacity=0;
                         historyWin.ShowInTaskbar=false;
