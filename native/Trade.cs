@@ -2,6 +2,8 @@ namespace Dealer;
 
 internal record Item(int Id, string Name, string English, string Group, decimal Size)
 {
+    public int GroupId {get;init;}
+    public int CategoryId {get;init;}
     public int Portion {get;init;}=1;
     public bool Matches(string q) => q.Length == 0 || Id.ToString() == q ||
         Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||

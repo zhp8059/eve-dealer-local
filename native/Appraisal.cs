@@ -22,7 +22,7 @@ internal record Appraisal(List<Valuation> Rows,string Source,decimal? Refined=nu
     }
 
     internal static Dictionary<int,long> Refine(string file,Dictionary<int,long> quantities,decimal yieldPercent,
-        Dictionary<int,string> details,CancellationToken stop)
+        Dictionary<int,string> details,CancellationToken stop,Refining? profile=null)
     {
         if(yieldPercent<=0||yieldPercent>100)throw new ArgumentException("实际产率应大于 0 且不超过 100%。");
         Dictionary<int,long> output=[];
@@ -42,8 +42,14 @@ internal record Appraisal(List<Valuation> Rows,string Source,decimal? Refined=nu
             using var randomRows=cmd.ExecuteReader();
             while(randomRows.Read())random.Add(randomRows.GetInt32(0));
         }
-        cmd.CommandText="""
+        if(profile!=null)
+        {
+            cmd.CommandText="SELECT count(*) FROM pragma_table_info('types') WHERE name IN ('group_id','category_id')";
+            if((long)cmd.ExecuteScalar()! !=2)throw new InvalidOperationException("请重新导入 SDE 以补齐技能分组。");
+        }
+        cmd.CommandText=$"""
             SELECT t.portion_size,m.material_type_id,m.quantity,coalesce(p.name,p.name_en,cast(m.material_type_id AS TEXT))
+                {(profile==null?"":",t.group_id,t.category_id")}
             FROM type_materials m JOIN types t ON t.type_id=m.type_id
             LEFT JOIN types p ON p.type_id=m.material_type_id WHERE m.type_id=$id
             """;
@@ -54,6 +60,7 @@ internal record Appraisal(List<Valuation> Rows,string Source,decimal? Refined=nu
             key.Value=id;
             using var reader=cmd.ExecuteReader();
             long left=count;
+            decimal rate=yieldPercent;
             List<string> products=[];
             while(reader.Read())
             {
@@ -61,7 +68,12 @@ internal record Appraisal(List<Valuation> Rows,string Source,decimal? Refined=nu
                 if(size<=0)throw new InvalidOperationException("精炼份量无效");
                 left=count%size;
                 if(count<size)break;
-                long amount=checked((long)decimal.Floor(reader.GetInt64(2)*yieldPercent/100)*(count/size));
+                if(profile!=null && products.Count==0)
+                {
+                    rate=profile.Rate(yieldPercent,reader.GetInt32(4),reader.GetInt32(5),out var note);
+                    products.Add(note);
+                }
+                long amount=checked((long)decimal.Floor(reader.GetInt64(2)*rate/100)*(count/size));
                 Add(reader.GetInt32(1),amount);
                 products.Add($"{reader.GetString(3)} × {amount:N0}");
             }
@@ -74,7 +86,7 @@ internal record Appraisal(List<Valuation> Rows,string Source,decimal? Refined=nu
     }
 
     internal static Appraisal Calculate(Item[] items,string text,string? file,int origin,int destination,CancellationToken stop,
-        string? recipes=null,decimal? yieldPercent=null)
+        string? recipes=null,decimal? yieldPercent=null,Refining? profile=null)
     {
         static string Normalize(string name)=>string.Join(" ",name.Trim().TrimEnd('*').Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));
         Dictionary<string,Item?> names=new(StringComparer.OrdinalIgnoreCase);
@@ -172,7 +184,7 @@ internal record Appraisal(List<Valuation> Rows,string Source,decimal? Refined=nu
         if(yieldPercent is decimal rate)
         {
             if(recipes==null)throw new InvalidOperationException("请先导入 SDE 或打开旧版数据库。");
-            var output=Refine(recipes,quantities,rate,details,stop);
+            var output=Refine(recipes,quantities,rate,details,stop,profile);
             var sale=Quote(output,destination,true,out var stamp);
             if(rows.Count==0 && stamp==b && sale.Count==output.Count && quantities.Count>0)
                 refined=sale.Values.Sum();
@@ -210,12 +222,39 @@ public partial class Shell
         bar.Children.Add(run);
         bar.Children.Add(new TextBlock{Text="每行输入名称或类型 ID 和数量，例如 Tritanium 100。支持机库制表符清单。\n按缓存订单逐档计算，未扣税费、运费及滑点。",TextWrapping=TextWrapping.Wrap});
         var controls=new WrapPanel{Margin=new Thickness(0,6,0,0)};
-        var refine=new CheckBox{Content="模拟精炼全部有配方的物品 · 统一实际产率 %",Foreground=Foreground,VerticalAlignment=VerticalAlignment.Center};
+        var refine=new CheckBox{Content="模拟精炼",Foreground=Foreground,VerticalAlignment=VerticalAlignment.Center};
         var rate=new TextBox{Text="50",Width=85,Margin=new Thickness(8,0,0,0),Padding=new Thickness(5)};
         controls.Children.Add(refine);
+        var mode=new ComboBox{Width=210,Margin=new Thickness(8,0,8,0)};
+        mode.Items.Add("统一实际产率");
+        mode.Items.Add("技能模拟");
+        mode.SelectedIndex=0;
+        controls.Children.Add(mode);
+        var caption=new TextBlock{VerticalAlignment=VerticalAlignment.Center};
+        controls.Children.Add(caption);
         controls.Children.Add(rate);
+        var settings=new WrapPanel{Margin=new Thickness(0,6,0,0)};
+        ComboBox Pick(string label,params string[] options)
+        {
+            settings.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center});
+            var box=new ComboBox{ItemsSource=options,SelectedIndex=0,Margin=new Thickness(4,0,10,0),MinWidth=48};
+            settings.Children.Add(box);
+            return box;
+        }
+        string[] levels=["0","1","2","3","4","5"];
+        var basic=Pick("基础",levels);
+        var efficiency=Pick("效率",levels);
+        var ore=Pick("矿石/冰",levels);
+        var scrap=Pick("废金属",levels);
+        var implant=Pick("植入体","无","RX-801","RX-802","RX-804");
+        settings.Children.Add(new TextBlock{Text="NPC 声望（可空）",VerticalAlignment=VerticalAlignment.Center});
+        var standing=new TextBox{Width=60};
+        settings.Children.Add(standing);
+        Dictionary<string,Dictionary<int,int>> pilots=[];
         DockPanel.SetDock(controls,Dock.Top);
         panel.Children.Add(controls);
+        DockPanel.SetDock(settings,Dock.Top);
+        panel.Children.Add(settings);
         var input=new TextBox{AcceptsReturn=true,AcceptsTab=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             Height=120,Margin=new Thickness(0,8,0,8),Background=Table.Background,Foreground=Table.Foreground,CaretBrush=Table.Foreground};
         DockPanel.SetDock(input,Dock.Top);
@@ -234,10 +273,24 @@ public partial class Shell
         void Reset()
         {
             grid.ItemsSource=null;status.Text="";
-            rate.IsEnabled=refine.IsChecked==true;
+            mode.IsEnabled=rate.IsEnabled=refine.IsChecked==true;
+            settings.Visibility=rate.IsEnabled && mode.SelectedIndex>0?Visibility.Visible:Visibility.Collapsed;
+            caption.Text=mode.SelectedIndex==0?"实际 %":"设施基础 %";
+            if(rate.IsEnabled && mode.SelectedIndex>1)status.Text="角色缺失技能使用上方等级补足。";
             outputColumn.Visibility=rate.IsEnabled?Visibility.Visible:Visibility.Collapsed;
         }
         Reset();
+        mode.SelectionChanged+=(_,_)=>Reset();
+        foreach(var box in settings.Children.OfType<ComboBox>())box.SelectionChanged+=(_,_)=>Reset();
+        standing.TextChanged+=(_,_)=>Reset();
+        if(legacyFile is string legacy)win.Loaded+=async (_,_)=>{
+            try
+            {
+                pilots=await Task.Run(()=>Refining.Pilots(legacy));
+                foreach(var name in pilots.Keys)mode.Items.Add(name);
+            }
+            catch(Exception ex){mode.ToolTip="角色技能读取失败 · "+ex.Message;}
+        };
         refine.Click+=(_,_)=>Reset();
         rate.TextChanged+=(_,_)=>Reset();
         input.TextChanged+=(_,_)=>Reset();
@@ -256,7 +309,16 @@ public partial class Shell
             {
                 var recipes=source!=null && source!=Sync.Market?source:System.IO.File.Exists(Sync.StaticFile)?Sync.StaticFile:null;
                 decimal? percent=refine.IsChecked==true?decimal.Parse(rate.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture):null;
-                var result=await Task.Run(()=>Appraisal.Calculate(catalog,text,source,Hubs[from],Hubs[to],job.Token,recipes,percent));
+                Refining? profile=null;
+                if(percent!=null && mode.SelectedIndex>0)
+                {
+                    decimal[] factors=[1,1.01m,1.02m,1.04m];
+                    profile=new(basic.SelectedIndex,efficiency.SelectedIndex,ore.SelectedIndex,scrap.SelectedIndex,
+                        factors[implant.SelectedIndex],string.IsNullOrWhiteSpace(standing.Text)?null:
+                        decimal.Parse(standing.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),
+                        pilots.GetValueOrDefault((string)mode.SelectedItem));
+                }
+                var result=await Task.Run(()=>Appraisal.Calculate(catalog,text,source,Hubs[from],Hubs[to],job.Token,recipes,percent,profile));
                 job.Token.ThrowIfCancellationRequested();
                 grid.ItemsSource=result.Rows;
                 string Sum(Func<Valuation,decimal?> selector,string unit)=>Appraisal.Total(result.Rows.Select(selector)) is decimal n?$"{n:N2} {unit}":"数据不完整";

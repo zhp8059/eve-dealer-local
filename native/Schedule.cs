@@ -15,7 +15,7 @@ internal static class Schedule
 {
     sealed record Pilot(long Id,string Name,long Corp,Dictionary<int,int> Skills,long[] Free);
 
-    static Dictionary<int,int> Levels(string cache,string profile,bool automatic)
+    internal static Dictionary<int,int> Levels(string cache,string profile,bool automatic)
     {
         Dictionary<int,int> result=[];
         void Merge(JsonElement obj)

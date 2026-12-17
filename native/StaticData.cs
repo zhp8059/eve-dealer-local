@@ -15,7 +15,7 @@ internal sealed partial class Sync
         using var cmd=db.CreateCommand();
         if(expected.HasValue)
         {
-            cmd.CommandText="SELECT 1 FROM sqlite_master WHERE type='table' AND name='type_materials'";
+            cmd.CommandText="SELECT 1 FROM sqlite_master WHERE type='table' AND name='type_materials' AND (SELECT count(*) FROM pragma_table_info('types') WHERE name IN ('group_id','category_id'))=2";
             if(cmd.ExecuteScalar()==null)return [];
         }
         cmd.CommandText="SELECT build,items FROM catalog";
@@ -60,7 +60,7 @@ internal sealed partial class Sync
         cmd.Transaction=tx;
         cmd.CommandText="""
             CREATE TABLE catalog(build INTEGER,items BLOB);
-            CREATE TABLE types(type_id INTEGER PRIMARY KEY,name TEXT,name_en TEXT,portion_size INTEGER);
+            CREATE TABLE types(type_id INTEGER PRIMARY KEY,name TEXT,name_en TEXT,portion_size INTEGER,group_id INTEGER,category_id INTEGER);
             CREATE TABLE random_refining(type_id INTEGER PRIMARY KEY);
             CREATE TABLE type_materials(type_id INTEGER,material_type_id INTEGER,quantity INTEGER,PRIMARY KEY(type_id,material_type_id));
             CREATE TABLE prices(type_id INTEGER PRIMARY KEY,average_price REAL);
@@ -105,8 +105,8 @@ internal sealed partial class Sync
             }
         }
         report("写入物品名称");
-        using var type=Insert("types",4);
-        foreach(var item in items){stop.ThrowIfCancellationRequested();Add(type,item.Id,item.Name,item.English,item.Portion);}
+        using var type=Insert("types",6);
+        foreach(var item in items){stop.ThrowIfCancellationRequested();Add(type,item.Id,item.Name,item.English,item.Portion,item.GroupId,item.CategoryId);}
         report("导入精炼产出");
         using var randomRefining=Insert("random_refining",1);
         using var refining=Insert("type_materials",3);

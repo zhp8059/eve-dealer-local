@@ -22,7 +22,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         for(int attempt=0;;attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,url);
-            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.9 (+https://github.com/zhp8059/eve-dealer-local)");
+            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.10 (+https://github.com/zhp8059/eve-dealer-local)");
             if(url.StartsWith("https://esi.")) req.Headers.Add("X-Compatibility-Date","2026-08-18");
             var res = await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,stop);
             if(res.IsSuccessStatusCode) return res;
@@ -41,7 +41,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         using var zip=ZipFile.OpenRead(file);
         static string Label(JsonElement r,string lang) =>
             r.TryGetProperty("name",out var n) && n.TryGetProperty(lang,out var v) ? v.GetString()??"" : "";
-        Dictionary<int,string> groups=[];
+        Dictionary<int,(string Name,int Category)> groups=[];
         List<Item> items=[];
         HashSet<int> ids=[];
         foreach(var name in new[]{"groups.jsonl","types.jsonl"})
@@ -55,11 +55,12 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
                 int id=r.GetProperty("_key").GetInt32();
                 string en=Label(r,"en"), zh=Label(r,"zh");
                 string title=zh!=""?zh:en!=""?en:id.ToString();
-                if(name=="groups.jsonl"){groups.Add(id,title);continue;}
+                if(name=="groups.jsonl"){groups.Add(id,(title,r.GetProperty("categoryID").GetInt32()));continue;}
                 if(!ids.Add(id)) throw new InvalidDataException("物品重复");
                 decimal size=r.TryGetProperty("packagedVolume",out var p)?p.GetDecimal():0;
                 if(size<=0 && r.TryGetProperty("volume",out var v)) size=v.GetDecimal();
-                items.Add(new(id,title,en,groups[r.GetProperty("groupID").GetInt32()],size){Portion=r.TryGetProperty("portionSize",out var portion)?portion.GetInt32():1});
+                int group=r.GetProperty("groupID").GetInt32();
+                items.Add(new(id,title,en,groups[group].Name,size){GroupId=group,CategoryId=groups[group].Category,Portion=r.TryGetProperty("portionSize",out var portion)?portion.GetInt32():1});
             }
         }
         if(items.Count<50000) throw new InvalidDataException("SDE 物品数量不足");
