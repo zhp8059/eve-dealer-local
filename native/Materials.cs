@@ -9,13 +9,15 @@ namespace Dealer;
 
 internal record Material(int Id,string Name,long Base,long Needed,decimal? Reference,long Stock=0)
 {
-    public long Buy=>Needed-Stock;
+    public long Planned {get;init;}
+    public long Buy=>Needed-Stock-Planned;
     public decimal? Purchase=>Buy==0?0:Reference*Buy;
     public decimal? Value=>Reference*Needed;
 }
 
 internal record Batch(List<Material> Rows,string Product,long Output,string Source="旧库缓存均价")
 {
+    internal int ProductId {get;init;}
     internal string Estimate(decimal? sale,decimal fees,decimal installation,decimal freight)
     {
         string summary=Source+" · "+Materials.Summary(Rows);
@@ -56,17 +58,26 @@ internal static partial class Materials
             independent?PublicPrices.Read(priceFile??Sync.PriceFile):null);
     }
 
-    internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock)
+    internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock,bool useOutput=false)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
         Dictionary<(string Scope,int Id),Material> needs=[];
+        Dictionary<(string Scope,int Id),long> supply=[];
+        Dictionary<(string Scope,int Id),HashSet<int>> inputs=[];
         HashSet<(string,long)> seen=[];
         foreach(var (bp,runs,_) in jobs)
         {
             if(!seen.Add((bp.Scope,bp.Id)))throw new ArgumentException("同一蓝图实例请合并流程后计算。");
             if(bp.Me is not int me)throw new ArgumentException(bp.Name+" 缺少 ME。");
             var batch=Recipe(tx,file,bp.Type,runs,me,factor,false,bp,useStock,false,null,needs);
+            if(useOutput && batch.Output>0)
+            {
+                var product=(bp.Scope,batch.ProductId);
+                supply[product]=checked(supply.GetValueOrDefault(product)+batch.Output);
+                if(!inputs.TryGetValue(product,out var materials))inputs[product]=materials=[];
+                materials.UnionWith(batch.Rows.Select(m=>m.Id));
+            }
             foreach(var row in batch.Rows)
             {
                 var key=(bp.Scope,row.Id);
@@ -74,8 +85,19 @@ internal static partial class Materials
                 else needs[key]=row with {Needed=checked(previous.Needed+row.Needed),Stock=checked(previous.Stock+row.Stock)};
             }
         }
+        while(inputs.Count>0)
+        {
+            var ready=inputs.Keys.Where(k=>!inputs[k].Any(id=>inputs.ContainsKey((k.Scope,id)))).ToArray();
+            if(ready.Length==0)throw new InvalidOperationException("计划产出存在循环依赖，请调整工单或关闭计划抵扣。");
+            foreach(var key in ready)
+            {
+                inputs.Remove(key);
+                if(needs.TryGetValue(key,out var row))
+                    needs[key]=row with {Planned=Math.Min(row.Buy,supply[key])};
+            }
+        }
         return needs.Values.GroupBy(m=>m.Id).Select(g=>g.First() with
-            {Base=0,Needed=g.Sum(m=>m.Needed),Stock=g.Sum(m=>m.Stock)}).OrderBy(m=>m.Id).ToList();
+            {Base=0,Needed=g.Sum(m=>m.Needed),Stock=g.Sum(m=>m.Stock),Planned=g.Sum(m=>m.Planned)}).OrderBy(m=>m.Id).ToList();
     }
 
     static Batch Recipe(Microsoft.Data.Sqlite.SqliteTransaction tx,string file,int blueprint,int runs,int me,
@@ -113,16 +135,18 @@ internal static partial class Materials
             """;
         string recipe=cmd.CommandText;
         cmd.CommandText="""
-            SELECT coalesce(t.name,t.name_en,cast(p.product_type_id AS TEXT)),p.quantity,coalesce(p.probability,1)
+            SELECT coalesce(t.name,t.name_en,cast(p.product_type_id AS TEXT)),p.quantity,coalesce(p.probability,1),p.product_type_id
             FROM activity_products p LEFT JOIN types t ON t.type_id=p.product_type_id
             WHERE p.blueprint_type_id=$id AND p.activity=$activity
             """;
+        int productId=0;
         string product="";
         long output=0;
         using(var r=cmd.ExecuteReader())
         {
             if(r.Read() && r.GetDouble(2)==1)
             {
+                productId=r.GetInt32(3);
                 product=r.GetString(0);
                 output=checked(r.GetInt64(1)*runs);
                 if(r.Read())output=0;
@@ -153,7 +177,7 @@ internal static partial class Materials
             rows.Add(new(id,reader.GetString(1),units,needed,price>0?price:null,Math.Min(needed,stock.GetValueOrDefault(id)-used)));
         }
         if(rows.Count==0) throw new ArgumentException("无对应材料配方，请检查蓝图类型 ID 和活动。");
-        return new(rows,product,output,independent?(prices?.Note??"暂无全服均价，请同步当前路线"):"旧库缓存均价");
+        return new(rows,product,output,independent?(prices?.Note??"暂无全服均价，请同步当前路线"):"旧库缓存均价"){ProductId=productId};
     }
 }
 

@@ -339,8 +339,8 @@ internal static class Checks
                         var covered=Materials.Expand(file,2,1,8,1,false,available,useStock:true);
                         Require(covered.Steps.Count==1 && covered.Purchases.All(m=>m.Buy==0) &&
                             covered.Cash==0 && covered.Cost==null && covered.Inventory==null,"skip covered reaction and preserve missing price");
-                        var corp=available with {Scope="corp:1",Id=50};
-                        var second=available with {Id=51};
+                        var corp=available with {Scope="corp:1",Id=50,Me=0};
+                        var second=available with {Id=51,Me=0};
                         var purchases=new Work[]{new(available,1,1),new(second with {Me=0},1,1),new(corp with {Me=0},1,1)};
                         var need=Materials.Shopping(file,purchases,1,true).Single();
                         Require(need.Needed==15 && need.Stock==2 && need.Buy==13 && need.Purchase==130,"shared stock once");
@@ -359,11 +359,20 @@ internal static class Checks
                         try{Schedule.Build(file,[new(available,5,1),new(available,3,1)]);}
                         catch(InvalidOperationException ex){excess=ex.Message.Contains("流程不足");}
                         Require(excess,"cumulative runs");
-                        var supplier=available with {Id=81,Type=10};
+                        var supplier=available with {Id=81,Type=10,Me=0};
                         var linked=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(supplier,3,1)],true);
                         Require(linked.Single(x=>x.Id==30).Parents=="81" && linked.Single(x=>x.Id==50).Parents=="" &&
                             linked.Single(x=>x.Id==30).Start>=linked.Single(x=>x.Id==81).Finish,"dependency order and isolation");
                         var shared=new Work[]{new(available,1,1),new(second,1,1),new(supplier,4,1)};
+                        var gap=Materials.Shopping(file,shared,1,true,true).Single(m=>m.Id==1);
+                        Require(gap.Needed==10 && gap.Stock==1 && gap.Planned==8 && gap.Buy==1 && gap.Purchase==10,"net shopping");
+                        var isolated=Materials.Shopping(file,[new(available,1,1),new(corp,1,1),new(supplier,4,1)],1,true,true).Single(m=>m.Id==1);
+                        Require(isolated.Stock==2 && isolated.Planned==4 && isolated.Buy==4,"cap planned supply by owner");
+                        Require(Materials.Shopping(file,shared,1,true).Single(m=>m.Id==1).Buy==9,"gross shopping retained");
+                        bool shoppingCycle=false;
+                        try{Materials.Shopping(file,[new(available with {Id=82,Type=12,Me=0},1,1)],1,false,true);}
+                        catch(InvalidOperationException ex){shoppingCycle=ex.Message.Contains("循环");}
+                        Require(shoppingCycle,"shopping dependency cycle");
                         bool shortage=false;
                         try{Schedule.Build(file,shared,true,1,true);}
                         catch(InvalidOperationException ex){shortage=ex.Message.Contains("需求 10，产出 8，库存抵扣 1，缺少 1");}

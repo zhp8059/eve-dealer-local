@@ -220,7 +220,7 @@ public partial class Shell
         DockPanel.SetDock(actions,Dock.Top);
         panel.Children.Add(actions);
         actions.Children.Add(button);
-        var linked=new CheckBox{Content="按同所属方制造依赖排程",Foreground=Foreground,Margin=new Thickness(6),VerticalAlignment=VerticalAlignment.Center};
+        var linked=new CheckBox{Content="依赖排程 / 采购抵扣计划产出",Foreground=Foreground,Margin=new Thickness(6),VerticalAlignment=VerticalAlignment.Center};
         actions.Children.Add(linked);
         actions.Children.Add(new TextBlock{Text="  设施材料倍率 ",VerticalAlignment=VerticalAlignment.Center});
         var factor=new TextBox{Text="1",Width=70,Padding=new Thickness(5),VerticalAlignment=VerticalAlignment.Center};
@@ -254,9 +254,9 @@ public partial class Shell
         input.ItemsSource=selected.Select(h=>new ScheduleInput(h)).ToList();
         var output=GridOf(("角色","Pilot",180),("槽","Slot",55),("蓝图","Name",175),("实例","Id",150),
             ("流程","Runs",70),("开始","Start",115),("完成","Finish",115),("工时","Duration",115),("前置实例","Parents",180));
-        var cart=GridOf(("材料","Name",215),("类型 ID","Id",90),("总需求","Needed",115),("抵扣","Stock",110),
+        var cart=GridOf(("材料","Name",215),("类型 ID","Id",90),("总需求","Needed",115),("库存抵扣","Stock",100),("计划抵扣","Planned",100),
             ("需采购","Buy",115),("缓存均价","Reference",130),("采购金额 ISK","Purchase",170));
-        foreach(var column in cart.Columns.OfType<DataGridTextColumn>().Skip(5))
+        foreach(var column in cart.Columns.OfType<DataGridTextColumn>().Skip(6))
             column.Binding=new Binding(column.Header.ToString()=="缓存均价"?"Reference":"Purchase"){StringFormat="N2",TargetNullValue="缺价"};
         var results=new Grid();
         results.Children.Add(output);
@@ -297,12 +297,12 @@ public partial class Shell
                 if(procure)
                 {
                     status.Text="正在合并材料需求…";
-                    var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct));
+                    var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct,dependencies));
                     var total=Appraisal.Total(rows.Where(m=>m.Buy>0).Select(m=>m.Purchase).DefaultIfEmpty(0m));
                     cart.ItemsSource=rows;
                     copy.IsEnabled=rows.Any(m=>m.Buy>0);
                     status.Text=$"{jobs.Count} 张制造蓝图 · 需采购 {rows.Count(m=>m.Buy>0)} 种 · 旧库均价 "+
-                        (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+" · 不含运费和安装费，未检查角色技能";
+                        (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+(dependencies?" · 已扣同所属方确定单产物":"")+" · 不含运费和安装费，未检查角色技能";
                     return;
                 }
                 var plan=await Task.Run(()=>Schedule.Build(file,jobs,dependencies,multiplier,deduct));
