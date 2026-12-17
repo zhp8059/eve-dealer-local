@@ -144,6 +144,11 @@ internal static class Checks
                             quotes[0].WithLimit(1).Completion==0 && quotes[2].WithLimit(5).Budget==null &&
                             (quotes[0] with {Copies=5000}).WithLimit(9999).Completion is >0.499999 and <0.500001 &&
                             (quotes[0] with {Chance=1}).WithLimit(2).Completion==1,"attempt budget and binomial tail");
+                        Require(quotes[0].WithLimit(1) is {Attempts95:8,Budget95:960} &&
+                            (quotes[0] with {Chance=.95m,Copies=1}).WithLimit(10).Attempts95==1 &&
+                            (quotes[0] with {Chance=1,Copies=10000}).WithLimit(10).Attempts95==10000 &&
+                            (quotes[0] with {Copies=10000}).WithLimit(10) is {Attempts95:null,Budget95:null} &&
+                            quotes[2].WithLimit(5) is {Attempts95:>0,Budget95:null},"minimum attempts for 95 percent");
                         Require(trial.Compare(trial.Products.Single(),1,0,2)[1].Chance==1,"invention cap");
                         using(var lookup=Data.Open(target))
                         using(var find=lookup.CreateCommand())

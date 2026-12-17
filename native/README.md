@@ -1,4 +1,4 @@
-# EVE 工具集 · C# Preview 0.9.39
+# EVE 工具集 · C# Preview 0.9.40
 
 Windows x64 单文件预览，建议使用 Windows 10/11。双击 EVE-Dealer.exe 即可离线浏览内置物品。应用包含 .NET 10 桌面运行环境和图标包，使用 Windows 系统 SQLite。首次启动可能需要解压运行时。没有 Python 依赖。
 
@@ -92,3 +92,5 @@ Windows x64 单文件预览，建议使用 Windows 10/11。双击 EVE-Dealer.exe
 运行 build/EVE-Dealer.exe --self-test 可执行基础检查。可再提供第二个路径参数指向 SDE JSONL ZIP 来检查解析及交易回滚。附加已同步吉他和艾玛且有盈利样本的测试库路径可执行市场对照，退出码 0 表示通过。
 Catalog.json.gz 是从已有 SDE 导出的公共目录，仅有类型编号、双语名、分组和体积。icons.pack 沿用旧版资源，覆盖统计见 IconCoverage.json。
 
+
+发明模拟按固定成功率、独立尝试反推达到目标概率至少 95% 的最少尝试次数及对应预算，独立于手填上限。超过 10,000 次或缺价时预算显示 —。概率不保证实际结果。

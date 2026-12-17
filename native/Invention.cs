@@ -15,10 +15,21 @@ internal record InventionQuote(string Decoder,decimal Chance,int Runs,decimal? A
     public double? Completion {get;init;}
     public decimal? Budget {get;init;}
 
+    public int? Attempts95 {get;init;}
+    public decimal? Budget95 => Attempts95*Attempt;
+
     internal InventionQuote WithLimit(int limit)
     {
         if(limit is <1 or >10000)throw new ArgumentException("尝试上限须为 1 至 10000 的整数。");
-        return this with {Completion=Probability(limit),Budget=Attempt*limit};
+        // Find the first qualifying count independently of the user's trial limit.
+        int low=Copies,high=10001;
+        while(low<high)
+        {
+            int mid=low+(high-low)/2;
+            if(Probability(mid)>=.95-1e-13)high=mid;
+            else low=mid+1;
+        }
+        return this with {Completion=Probability(limit),Budget=Attempt*limit,Attempts95=low<=10000?low:null};
     }
 
     double Probability(int n)
@@ -210,8 +221,9 @@ public partial class Shell
             HeadersVisibility=DataGridHeadersVisibility.Column,ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
         foreach(var (label,key,width,format) in new[]{("解码器","Decoder",158,""),("成功率","Chance",100,"P2"),("每张流程","Runs",95,"N0"),
             ("达标概率","Completion",110,"P2"),("预算上限 ISK","Budget",150,"N2"),
+            ("95% 所需次数","Attempts95",130,"N0"),("95% 预算 ISK","Budget95",155,"N2"),
             ("单次成本","Attempt",135,"N2"),("每流程期望","PerRun",145,"N2"),("目标分摊","Allocated",145,"N2"),("整张期望总额","Whole",165,"N2")})
-            grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key){TargetNullValue="缺价",StringFormat=format}});
+            grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key){TargetNullValue=key=="Attempts95"?">10,000":key=="Budget95"?"—":"缺价",StringFormat=format}});
         var details=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};
         DockPanel.SetDock(details,Dock.Bottom);
         panel.Children.Add(details);
@@ -246,7 +258,7 @@ public partial class Shell
                 grid.ItemsSource=rows.OrderBy(x=>x.Whole??decimal.MaxValue).ToList();
                 grid.SelectedIndex=0;
                 note.Text=$"{data.Source} · {(usePilot?"角色":"手填")}倍率 {multiplier:0.######} · 单次材料："+string.Join("、",data.Inputs.Select(x=>$"{x.Name} × {x.Needed}"+(x.Reference==null?"（缺价）":"")))+
-                    "\n达标概率按独立尝试计算，预算按用满上限估算。费用默认 0，请补填。未计后续制造。";
+                    "\n达标概率按独立尝试计算，预算按用满上限估算。95% 列独立反推所需最少次数，超万次或缺价时不报预算。费用默认 0，请补填。未计后续制造。";
             }
             catch(Exception ex){note.Text=ex.Message;}
         }
