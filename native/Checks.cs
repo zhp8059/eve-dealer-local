@@ -379,6 +379,13 @@ internal static class Checks
                         Require(checklist.Split("→ #6").Length==2 && checklist.Contains("[类型 1]") &&
                             checklist.Contains("[类型 4]") && checklist.Contains("[类型 5]"),"group same transfer route");
                         var oneMove=moves.First();
+                        Require(Transfer.Trips([(6m,3)],10)==3 && Transfer.Trips([(4m,1),(6m,1)],10)==1 &&
+                            Transfer.Trips([(.01m,1000000000L)],10000)==1000,"whole items and bulk freight");
+                        var load=oneMove with {Quantity=1};
+                        var shipping=Transfer.Checklist([load,load with {Owner="other"}],new(){[load.Type]=4},10,3);
+                        Require(shipping.StartsWith($"合计 {8m:N3} m³ · 2 趟 · 运费 {24m:N2} ISK") &&
+                            Transfer.Checklist([load],new(),10,0).Contains("缺少体积") &&
+                            Transfer.Checklist([load],new(){[load.Type]=11},10,0).Contains("单件超出"),"transfer estimate");
                         Require(Transfer.Checklist([oneMove,oneMove with {Owner="其他角色"}]).Split("→ #6").Length==3 &&
                             Transfer.Checklist([oneMove]).Split("[类型").Length==2,"split owners and selected transfers");
                         moves.Clear();

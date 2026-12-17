@@ -9,16 +9,59 @@ namespace Dealer;
 
 internal record Transfer(string Owner,string Name,int Type,string From,long Destination,long Quantity)
 {
-    internal static string Checklist(IEnumerable<Transfer> rows)
+    internal static decimal Trips(IEnumerable<(decimal Size,long Quantity)> stacks,decimal capacity)
     {
+        if(capacity<=0)throw new ArgumentException("货舱容量必须大于零。");
+        decimal trips=0,free=0;
+        foreach(var (size,quantity) in stacks.OrderByDescending(s=>s.Size))
+        {
+            if(quantity<=0 || size<=0 || size>capacity)throw new ArgumentException("请检查物品数量、体积与货舱。");
+            decimal remaining=quantity;
+            decimal take=Math.Min(remaining,decimal.Floor(free/size));
+            remaining-=take;
+            free-=take*size;
+            if(remaining==0)continue;
+            decimal perTrip=decimal.Floor(capacity/size);
+            decimal extra=decimal.Ceiling(remaining/perTrip);
+            trips+=extra;
+            free=capacity-(remaining-(extra-1)*perTrip)*size;
+        }
+        return trips;
+    }
+
+    internal static string Checklist(IEnumerable<Transfer> rows,Dictionary<int,decimal>? sizes=null,decimal capacity=0,decimal rate=0)
+    {
+        if(sizes!=null && (capacity<=0 || rate<0))throw new ArgumentException("货舱须大于零，运费不能为负。");
+        decimal volume=0,trips=0;
+        bool complete=true;
         var lines=new List<string>();
         foreach(var route in rows.GroupBy(x=>(x.Owner,x.From,x.Destination)))
         {
             if(lines.Count>0)lines.Add("");
             lines.Add($"{route.Key.Owner} · {route.Key.From} → #{route.Key.Destination}");
+            if(sizes!=null)
+            {
+                var invalid=route.FirstOrDefault(x=>sizes.GetValueOrDefault(x.Type)<=0 || sizes[x.Type]>capacity);
+                if(invalid!=null)
+                {
+                    complete=false;
+                    lines.Add(invalid.Name+(sizes.GetValueOrDefault(invalid.Type)<=0?" 缺少体积":" 单件超出货舱")+"，此路线无法估算");
+                }
+                else
+                {
+                    decimal space=route.Sum(x=>sizes[x.Type]*x.Quantity);
+                    decimal count=Trips(route.Select(x=>(sizes[x.Type],x.Quantity)),capacity);
+                    volume+=space;
+                    trips+=count;
+                    lines.Add($"{space:N3} m³ · {count:N0} 趟 · 运费 {space*rate:N2} ISK");
+                }
+            }
             foreach(var item in route.OrderBy(x=>x.Name).ThenBy(x=>x.Type))
                 lines.Add($"{item.Name} × {item.Quantity}  [类型 {item.Type}]");
         }
+        if(sizes!=null)lines.Insert(0,complete
+            ?$"合计 {volume:N3} m³ · {trips:N0} 趟 · 运费 {volume*rate:N2} ISK"
+            :"部分路线无法估算，暂不汇总。");
         return string.Join(Environment.NewLine,lines);
     }
 }

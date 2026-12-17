@@ -245,6 +245,8 @@ public partial class Shell
         actions.Children.Add(shopping);
         var copy=new Button{Content="复制多买",Padding=new Thickness(8),IsEnabled=false};
         actions.Children.Add(copy);
+        var haul=new Button{Content="运输估算",Padding=new Thickness(6),Visibility=Visibility.Collapsed};
+        actions.Children.Add(haul);
         var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
         DockPanel.SetDock(status,Dock.Bottom);
         panel.Children.Add(status);
@@ -283,7 +285,7 @@ public partial class Shell
         void Clear()
         {
             output.ItemsSource=cart.ItemsSource=routes.ItemsSource=null;
-            routes.Visibility=Visibility.Collapsed;
+            haul.Visibility=routes.Visibility=Visibility.Collapsed;
             toggle.Content="查看调拨";
             copy.Content="复制多买";
             toggle.IsEnabled=false;
@@ -305,7 +307,7 @@ public partial class Shell
         transfer.Click+=(_,_)=>Clear();
         toggle.Click+=(_,_)=>{
             bool show=routes.Visibility!=Visibility.Visible;
-            routes.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            haul.Visibility=routes.Visibility=show?Visibility.Visible:Visibility.Collapsed;
             cart.Visibility=show?Visibility.Collapsed:Visibility.Visible;
             toggle.Content=show?"返回采购":"查看调拨";
             copy.IsEnabled=show || cart.Items.Cast<Material>().Any(m=>m.Buy>0);
@@ -317,9 +319,49 @@ public partial class Shell
             if(routes.Visibility==Visibility.Visible)
                 copy.Content=routes.SelectedItems.Count>0?$"复制选中调拨（{routes.SelectedItems.Count}）":"复制全部调拨";
         };
+        IEnumerable<Transfer> SelectedMoves()=>routes.SelectedItems.Count>0?routes.SelectedItems.Cast<Transfer>():routes.Items.Cast<Transfer>();
+        haul.Click+=(_,_)=>{
+            var moves=SelectedMoves().ToArray();
+            var ids=moves.Select(m=>m.Type).ToHashSet();
+            var sizes=items.Where(i=>ids.Contains(i.Id)).ToDictionary(i=>i.Id,i=>i.Size);
+            var body=new DockPanel{Margin=new Thickness(12)};
+            var dialog=new Window{Owner=win,Title=$"运输估算 · {moves.Length} 条调拨",Content=body,
+                Background=Background,Foreground=Foreground,FontFamily=FontFamily,FontSize=14,
+                Width=Math.Min(760,SystemParameters.WorkArea.Width),Height=Math.Min(520,SystemParameters.WorkArea.Height),
+                WindowStartupLocation=WindowStartupLocation.CenterOwner};
+            var fields=new WrapPanel();
+            DockPanel.SetDock(fields,Dock.Top);
+            body.Children.Add(fields);
+            TextBox Field(string label,string value)
+            {
+                fields.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center});
+                var box=new TextBox{Text=value,Width=115,Padding=new Thickness(5),Margin=new Thickness(6)};
+                fields.Children.Add(box);
+                return box;
+            }
+            var capacity=Field("货舱 m³",Cargo.Text);
+            var rate=Field("运费 ISK/m³",Freight.Text);
+            var hint=new TextBlock{Text="按所属方和路线分开装货，按单件体积降序依次装舱，趟数可能高于最优值。按实际体积计费，不含返程。Ctrl+A、Ctrl+C 可复制。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)};
+            DockPanel.SetDock(hint,Dock.Top);
+            body.Children.Add(hint);
+            var report=new TextBox{IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                Background=Table.Background,Foreground=Table.Foreground,Padding=new Thickness(8)};
+            body.Children.Add(report);
+            void Refresh()
+            {
+                static bool Read(TextBox box,out decimal value)=>decimal.TryParse(box.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out value);
+                if(!Read(capacity,out var limit)||!Read(rate,out var cost)||limit<=0){report.Text="请填写正数货舱容量与非负运费。";return;}
+                try{report.Text=Transfer.Checklist(moves,sizes,limit,cost);}
+                catch(OverflowException){report.Text="数值过大，请检查货舱和费率。";}
+            }
+            capacity.TextChanged+=(_,_)=>Refresh();
+            rate.TextChanged+=(_,_)=>Refresh();
+            Refresh();
+            dialog.ShowDialog();
+        };
         copy.Click+=(_,_)=>{
             if(routes.Visibility!=Visibility.Visible){CopyShopping(cart,status);return;}
-            var selectedMoves=routes.SelectedItems.Count>0?routes.SelectedItems.Cast<Transfer>():routes.Items.Cast<Transfer>();
+            var selectedMoves=SelectedMoves();
             try{Clipboard.SetText(Transfer.Checklist(selectedMoves));}
             catch(System.Runtime.InteropServices.ExternalException){status.Text="剪贴板正忙，请稍后重试。";}
         };
