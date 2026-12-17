@@ -1,5 +1,5 @@
 using Microsoft.Data.Sqlite;
-using Microsoft.Win32;
+
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -66,17 +66,13 @@ public partial class Shell
 {
     async void ShowFinance(object sender,RoutedEventArgs e)
     {
-        string? file=path;
-        if(file==null||file==Sync.Market)
-        {
-            var choose=new OpenFileDialog{Title="选择原版 industry.db 读取个人财务",Filter="SQLite|*.db;*.sqlite;*.sqlite3"};
-            if(choose.ShowDialog(this)!=true)return;
-            file=choose.FileName;
-        }
+        var file=ChooseLegacy();
+        if(file==null)return;
         FinanceButton.IsEnabled=false;
         try
         {
             var data=await Task.Run(()=>Finance.Read(file));
+            RememberLegacy(file);
             if(IsVisible)FinanceWindow(data).ShowDialog();
         }
         catch(Exception ex){MessageBox.Show(this,"无法读取财务快照，请选择完整旧库。\n"+ex.Message,"个人财务");}

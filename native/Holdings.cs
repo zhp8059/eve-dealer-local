@@ -1,5 +1,5 @@
 using Microsoft.Data.Sqlite;
-using Microsoft.Win32;
+
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -91,17 +91,13 @@ public partial class Shell
 {
     async void ShowHoldings(object sender,RoutedEventArgs e)
     {
-        string? file=path;
-        if(file==null||file==Sync.Market)
-        {
-            var choose=new OpenFileDialog{Title="选择原版 industry.db",Filter="SQLite|*.db;*.sqlite;*.sqlite3"};
-            if(choose.ShowDialog(this)!=true)return;
-            file=choose.FileName;
-        }
+        var file=ChooseLegacy();
+        if(file==null)return;
         HoldingsButton.IsEnabled=false;
         try
         {
             var rows=await Task.Run(()=>Holding.Read(file));
+            RememberLegacy(file);
             if(IsVisible) HoldingsWindow(rows,file).ShowDialog();
         }
         catch(Exception ex){MessageBox.Show(this,"读取失败，请选择完整旧库。\n"+ex.Message,"蓝图与资产");}

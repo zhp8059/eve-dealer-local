@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 
-using Microsoft.Win32;
+
 
 namespace Dealer;
 
@@ -55,17 +55,13 @@ public partial class Shell
 {
     async void ShowCharacters(object sender,RoutedEventArgs e)
     {
-        string? file=path;
-        if(file==null || file==Sync.Market)
-        {
-            var dialog=new OpenFileDialog{Title="选择旧版 industry.db 查看角色",Filter="EVE 数据库|*.db;*.sqlite;*.sqlite3"};
-            if(dialog.ShowDialog(this)!=true) return;
-            file=dialog.FileName;
-        }
+        var file=ChooseLegacy();
+        if(file==null)return;
         CharactersButton.IsEnabled=false;
         try
         {
             var rows=await Task.Run(()=>Character.Read(file));
+            RememberLegacy(file);
             if(!IsVisible) return;
             var panel=new DockPanel{Margin=new Thickness(18)};
             var win=new Window{Owner=this,Title="角色管理  ·  只读快照",Content=panel,

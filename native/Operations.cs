@@ -1,4 +1,4 @@
-using Microsoft.Win32;
+
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -112,17 +112,13 @@ public partial class Shell
 {
     async void ShowOperations(object sender,RoutedEventArgs e)
     {
-        string? file=path;
-        if(file==null||file==Sync.Market)
-        {
-            var choose=new OpenFileDialog{Title="选择包含军团或星门数据的原版 industry.db",Filter="SQLite|*.db;*.sqlite;*.sqlite3"};
-            if(choose.ShowDialog(this)!=true)return;
-            file=choose.FileName;
-        }
+        var file=ChooseLegacy();
+        if(file==null)return;
         OperationsButton.IsEnabled=false;
         try
         {
             var data=await Task.Run(()=>Operations.Read(file));
+            RememberLegacy(file);
             if(IsVisible)OperationsWindow(data).ShowDialog();
         }
         catch(Exception ex){MessageBox.Show(this,"无法读取旧版数据库。\n"+ex.Message,"军团与物流");}

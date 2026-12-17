@@ -276,6 +276,9 @@ internal static class Checks
                 if (args.Length>1)
                 {
                     await w.LoadData(args[1]);
+                    w.UsePublicCache();
+                    Require(w.ChooseLegacy()==args[1],"preserve legacy on public sync");
+                    await w.LoadData(args[1]);
                     var route=Operations.Read(args[1]).Route("Jita","Amarr");
                     Require(route.Count>1 && route.First().Id==30000142 && route.Last().Id==30002187,"live route");
                     Console.WriteLine($"jumps={route.Count-1}");
@@ -288,6 +291,18 @@ internal static class Checks
                     calc.Show();
                     calc.Close();
                     w.Market.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    w.Width=680;w.Height=460;
+                    w.SyncLabel.Text=new string('长',300);
+                    await Task.Delay(180);
+                    w.UpdateLayout();
+                    Console.WriteLine($"layout={w.ActualWidth}x{w.ActualHeight} table={w.Table.ActualHeight} options={w.OptionsScroll.ScrollableHeight} nav={w.NavScroll.ScrollableHeight}");
+                    Require(w.Table.ActualHeight>=80 && w.OptionsScroll.ScrollableHeight>0 && w.NavScroll.ScrollableHeight>0,"small market layout");
+                    w.Width=1240;w.Height=780;
+                    w.SyncLabel.Text="";
+                    await Task.Delay(180);
+                    w.UpdateLayout();
+                    Console.WriteLine($"layout={w.ActualWidth}x{w.ActualHeight} table={w.Table.ActualHeight} options={w.OptionsScroll.ScrollableHeight} nav={w.NavScroll.ScrollableHeight}");
+                    Require(w.Table.ActualHeight>200,"large market layout");
                     await w.Compute();
                     if (w.Status.Text.Contains("已过期")) Require(w.Table.Items.Count==0,"old quotes");
                     w.History.IsChecked=true;

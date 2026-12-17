@@ -17,6 +17,30 @@ public partial class Shell : Window
     Item[] items = [];
     List<Deal> deals = [];
     string? path;
+    string? legacyFile;
+    internal string? ChooseLegacy()
+    {
+        if(legacyFile!=null && File.Exists(legacyFile))return legacyFile;
+        var dialog=new OpenFileDialog{Title="选择原版 industry.db（本次运行只读共用）",Filter="SQLite|*.db;*.sqlite;*.sqlite3"};
+        return dialog.ShowDialog(this)==true?dialog.FileName:null;
+    }
+    void RememberLegacy(string file)
+    {
+        legacyFile=file;
+        DescribeSources();
+    }
+    void DescribeSources()
+    {
+        string marketSource=path==null?"未加载":path==Sync.Market?"公开缓存（无成交历史）":"旧库";
+        SourceLabel.Text=$"行情 · {marketSource}     只读业务库 · {legacyFile??"未选择"}";
+    }
+    internal void UsePublicCache()
+    {
+        items=localItems;
+        path=File.Exists(Sync.Market)?Sync.Market:null;
+        DescribeSources();
+        InvalidateDeals();
+    }
     bool market;
     CancellationTokenSource? scan;
     int revision;
@@ -39,6 +63,14 @@ public partial class Shell : Window
     public Shell()
     {
         InitializeComponent();
+        SizeChanged+=(_,_)=>{
+            bool shortWindow=ActualHeight<630;
+            Workspace.Margin=shortWindow?new Thickness(10,4,10,4):new Thickness(22,16,22,16);
+            Options.Padding=shortWindow?new Thickness(6,2,6,2):new Thickness(14,10,14,10);
+            Status.MaxHeight=SyncLabel.MaxHeight=shortWindow?21:40;
+            NavScroll.MaxHeight=shortWindow?52:110;
+            OptionsScroll.MaxHeight=shortWindow?76:175;
+        };
         Origin.ItemsSource = Hubs.Keys.ToArray();
         Destination.ItemsSource = Hubs.Keys.ToArray();
         Origin.SelectedIndex = 0;
@@ -83,7 +115,7 @@ public partial class Shell : Window
             Destination.SelectionChanged+=SaveSettings;
             if(File.Exists(Sync.Market)) path=Sync.Market;
             if(File.Exists(Sync.Catalog)) items=await Task.Run(()=>Data.ReadCatalog(File.OpenRead(Sync.Catalog)));
-            SourceLabel.Text="本地缓存 · 公开数据";
+            DescribeSources();
             InvalidateDeals();
         }
         catch(Exception ex){SyncLabel.Text=ex.Message;}
@@ -125,10 +157,9 @@ public partial class Shell : Window
         catch(Exception ex){SyncLabel.Text=ex.Message;}
         finally
         {
-            items=localItems;
-            path=File.Exists(Sync.Market)?Sync.Market:null;
-            SourceLabel.Text="C# 公开数据缓存 · 成交历史未同步";
-            InvalidateDeals();
+            if(errors.Count==0 && !source.IsCancellationRequested) UsePublicCache();
+            else if(path==null || path==Sync.Market) UsePublicCache();
+            else SyncLabel.Text+=" · 保留旧库行情";
             syncing=null;
             Abort.IsEnabled=false;
             OpenButton.IsEnabled=Calculate.IsEnabled=Refresh.IsEnabled=Origin.IsEnabled=Destination.IsEnabled=Swap.IsEnabled=true;
@@ -235,10 +266,11 @@ public partial class Shell : Window
         {
             items = await Task.Run(()=>Data.Catalog(file));
             path = file;
-            SourceLabel.Text = file == null ? "内置 SDE   ·   离线浏览   ·   可打开原版 data 目录中的 industry.db" : "只读   ·   " + file;
+            if(file!=null)RememberLegacy(file);
+            else {localItems=items;DescribeSources();}
             InvalidateDeals();
         }
-        catch (Exception ex) { SourceLabel.Text = "打开失败，仍使用之前的数据。 " + ex.Message; }
+        catch (Exception ex) { SyncLabel.Text = "打开失败，仍使用之前的数据。 " + ex.Message; }
         finally { Busy.Visibility = Visibility.Collapsed; Refresh.IsEnabled = OpenButton.IsEnabled = Calculate.IsEnabled = true; }
     }
 

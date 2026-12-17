@@ -1,8 +1,9 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
-using Microsoft.Win32;
+
 
 namespace Dealer;
 
@@ -125,16 +126,22 @@ internal static class Materials
 
 public partial class Shell
 {
-    void ShowMaterials(object sender,RoutedEventArgs e)
+    async void ShowMaterials(object sender,RoutedEventArgs e)
     {
-        var file=path;
-        if(file==null||file==Sync.Market)
+        var file=ChooseLegacy();
+        if(file==null)return;
+        try
         {
-            var dialog=new OpenFileDialog{Title="选择含配方的旧版 industry.db",Filter="SQLite|*.db;*.sqlite;*.sqlite3"};
-            if(dialog.ShowDialog(this)!=true)return;
-            file=dialog.FileName;
+            if(file!=legacyFile)
+            {
+                await Task.Run(()=>{using var db=Data.Open(file);using var cmd=db.CreateCommand();
+                    cmd.CommandText="SELECT 1 FROM activity_materials LIMIT 1";
+                    if(cmd.ExecuteScalar()==null)throw new InvalidDataException("缺少配方，请在原版导入 SDE。");});
+                RememberLegacy(file);
+            }
+            if(IsVisible)MaterialWindow(this,file,null).ShowDialog();
         }
-        MaterialWindow(this,file,null).ShowDialog();
+        catch(Exception ex){MessageBox.Show(this,ex.Message,"无法打开配方库");}
     }
 
     internal Window MaterialWindow(Window owner,string file,Holding? instance)
