@@ -29,6 +29,21 @@ internal record Deal(Item Item, long Qty, decimal Ask, decimal Bid, decimal Cost
 
 internal static class Trade
 {
+    internal static List<Deal> Load(List<Deal> candidates,Limits remaining,int strategy,
+        Func<Item,Limits,Deal?> quote,CancellationToken token)
+    {
+        List<Deal> load=[];
+        foreach(var row in candidates.OrderByDescending(d=>strategy switch {2=>d.Density,3=>d.Roi,_=>d.Net}).ThenBy(d=>d.Item.Id))
+        {
+            token.ThrowIfCancellationRequested();
+            if(remaining.Cash<=0 || remaining.Cargo<=0)break;
+            if(quote(row.Item,remaining) is not Deal buy)continue;
+            load.Add(buy);
+            remaining=remaining with {Cash=remaining.Cash-buy.Cost,Cargo=remaining.Cargo-buy.Space};
+        }
+        return load;
+    }
+
     // Both books arrive in execution order. Roll back the whole bid if its minimum cannot be met.
     public static Deal? Match(Item item, List<Order> asks, List<Order> bids, Limits p, decimal avg)
     {

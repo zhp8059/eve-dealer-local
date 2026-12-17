@@ -1,6 +1,6 @@
 <Window x:Class="Dealer.Shell" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:p="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
- Title="EVE 工具集   ·   C# Preview 0.7.0" Width="1240" Height="780" MinWidth="670" MinHeight="450"
+ Title="EVE 工具集   ·   C# Preview 0.7.1" Width="1240" Height="780" MinWidth="670" MinHeight="450"
  WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" FontSize="14" Background="{DynamicResource B0B1220}" Foreground="{DynamicResource BE5EDF7}">
  <Window.Resources>
   <Style TargetType="Button">
@@ -72,6 +72,12 @@
      <Button x:Name="Swap" Content="⇄" ToolTip="交换起点与终点" Margin="8,4" Click="Reverse"/>
      <ComboBox x:Name="Destination" Width="106" Height="32"/>
      <CheckBox x:Name="History" Foreground="{DynamicResource BF0B44C}" Content="历史回放" VerticalAlignment="Center" Margin="18,0"/>
+     <ComboBox x:Name="Strategy" SelectedIndex="0" Width="155" Height="32" Margin="0,0,8,0">
+      <ComboBoxItem Content="单品机会"/>
+      <ComboBoxItem Content="装货 · 净利润优先"/>
+      <ComboBoxItem Content="装货 · 单位体积优先"/>
+      <ComboBoxItem Content="装货 · 回报率优先"/>
+     </ComboBox>
      <Button Content="计算机会" x:Name="Calculate" Click="Run" Background="#176CA9"/>
      <Button Content="取消" x:Name="Stop" Click="Cancel" IsEnabled="False"/>
     </WrapPanel>
@@ -82,7 +88,7 @@
      <StackPanel><TextBlock Text="双边滑点 %"/><TextBox x:Name="Slip" Width="94" Text="1"/></StackPanel>
      <StackPanel><TextBlock Text="运费 ISK/m³"/><TextBox x:Name="Freight" Width="115" Text="0"/></StackPanel>
     </WrapPanel>
-    <TextBlock Text="每行独立使用全部预算，利润不可直接相加。历史回放按当前近 30 天均价过滤异常价。" TextWrapping="Wrap" Foreground="{DynamicResource B9CAFC5}"/>
+    <TextBlock Text="单品机会独立计价。装货按排序共享预算，汇总包括搜索隐藏的商品。仅新鲜双站报价可装货。" TextWrapping="Wrap" Foreground="{DynamicResource B9CAFC5}"/>
    </StackPanel></ScrollViewer>
   </Border>
   <DockPanel DockPanel.Dock="Top" Margin="0,8,0,10">

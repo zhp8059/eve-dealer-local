@@ -78,7 +78,7 @@ internal static class Data
         return items.ToArray();
     }
 
-    public static Snapshot Scan(string path, Item[] items, int a, int b, Limits limits, bool old, CancellationToken token)
+    public static Snapshot Scan(string path, Item[] items, int a, int b, Limits limits, bool old, CancellationToken token,int strategy=0)
     {
         limits.Check();
         if (a == b) throw new ArgumentException("请选两个不同的贸易中心。");
@@ -99,6 +99,8 @@ internal static class Data
         bool stale = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - stamps.Values.Min() > 900;
         string status = $"{first:yyyy-MM-dd HH:mm} → {last:yyyy-MM-dd HH:mm}";
         if (Math.Abs((last-first).TotalMinutes)>5) status += " · 采集相差超过 5 分钟";
+        if(strategy!=0 && (stale || stamps.Values.Max()>DateTimeOffset.UtcNow.ToUnixTimeSeconds() || Math.Abs((last-first).TotalMinutes)>5))
+            return new([],status+" · 报价过期、时间异常或两站不同步，请同步后再装货");
         if (stale && !old) return new([], status + " · 已过期，勾选历史回放后重新计算");
         if (stale) status = "已过期 · 仅供回放   " + status;
         Dictionary<int,List<Order>> Book(int region, bool buy)
@@ -143,6 +145,14 @@ internal static class Data
             if (asks.TryGetValue(item.Id,out var sell) && bids.TryGetValue(item.Id,out var buy) &&
                 Trade.Match(item,sell,buy,limits,averages.GetValueOrDefault(item.Id)) is Deal deal)
                 deals.Add(deal);
+        }
+        if(strategy!=0)
+        {
+            var load=Trade.Load(deals,limits,strategy,MatchAgain,token);
+            Deal? MatchAgain(Item item,Limits left)=>Trade.Match(item,asks[item.Id],bids[item.Id],left,averages.GetValueOrDefault(item.Id));
+            if(DateTimeOffset.UtcNow.ToUnixTimeSeconds()-stamps.Values.Min()>900)
+                return new([],status+" · 计算期间报价已过期，请同步");
+            return new(load,$"{status} · 整单投入 {load.Sum(d=>d.Cost):N2} ISK · 货舱 {load.Sum(d=>d.Space):N2} m³ · 预计净利润 {load.Sum(d=>d.Net):N2} ISK");
         }
         return new(deals.OrderByDescending(d=>d.Net).ToList(),status);
     }

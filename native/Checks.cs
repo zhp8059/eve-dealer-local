@@ -41,6 +41,13 @@ internal static class Checks
                 Require(!new Batch([new(1,"A",10,10,null)],"产品",2).Estimate(100,10,15,5).Contains("净利润"),"profit guard");
                 var item = new Item(34,"三钛合金","Tritanium","矿物",1);
                 var p = new Limits(100,5,0,0,0);
+                var cargoLimits=new Limits(54,5,0,0,0);
+                Deal? Quote(Item i,Limits l)=>Trade.Match(i,[new(i.Id==34?10:12,3)],[new(i.Id==34?15:18,3)],l,0);
+                List<Deal> candidates=[Quote(item,cargoLimits)!,Quote(item with {Id=35},cargoLimits)!];
+                var packed=Trade.Load(candidates,cargoLimits,1,Quote,default);
+                Require(packed[0].Item.Id==35 && packed[1].Qty==1 && packed.Sum(d=>d.Cost)==46,"shared cash");
+                var full=Trade.Load(candidates,cargoLimits with {Cash=100},2,Quote,default);
+                Require(full.Sum(d=>d.Space)==5 && full[1].Qty==2,"shared cargo");
                 var deal = Trade.Match(item,[new(10,2),new(12,6)],[new(18,8,6),new(15,8)],p,0);
                 Require(deal is { Qty:5, Cost:56, Net:19 }, "minimum rollback");
                 Require(Trade.Match(item,[new(10,5,4)],[new(15,3)],p,0)==null,"ask minimum");
@@ -168,6 +175,11 @@ internal static class Checks
                         try{new Sync(_=>{},new CancellationToken(true)).Save(file,2,now,1,new(){[2]=new(34,true,9,5,1)});}
                         catch(OperationCanceledException){}
                         Require(Data.Scan(file,[item],1,2,p,false,default).Deals.Single().Net==20,"snapshot rollback");
+                        foreach(int strategy in new[]{1,2,3})
+                        {
+                            var shipment=Data.Scan(file,[item],1,2,p,false,default,strategy);
+                            Require(shipment.Deals.Single().Net==20 && shipment.Status.Contains("整单投入"),"fresh manifest");
+                        }
                     }
                     finally{System.IO.File.Delete(file);}
                 }
@@ -218,6 +230,13 @@ internal static class Checks
                     await w.Compute();
                     if (w.Status.Text.Contains("已过期")) Require(w.Table.Items.Count==0,"old quotes");
                     w.History.IsChecked=true;
+                    if(w.Status.Text.Contains("已过期"))
+                    {
+                        w.Strategy.SelectedIndex=1;
+                        await w.Compute();
+                        Require(w.Table.Items.Count==0 && w.Status.Text.Contains("装货"),"no stale manifest");
+                        w.Strategy.SelectedIndex=0;
+                    }
                     var watch = Stopwatch.StartNew();
                     await w.Compute();
                     Console.WriteLine($"scan-ms={watch.ElapsedMilliseconds} {w.Status.Text} rows={w.Table.Items.Count}");

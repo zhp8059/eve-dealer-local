@@ -47,6 +47,7 @@ public partial class Shell : Window
         Destination.SelectionChanged += (_,_) => InvalidateDeals();
         foreach (var field in new[]{Cash,Cargo,Tax,Slip,Freight})
             field.TextChanged += (_,_) => InvalidateDeals();
+        Strategy.SelectionChanged += (_,_) => InvalidateDeals();
         History.Click += (_,_) => InvalidateDeals();
         PreviewKeyDown += (_,e) => {
             if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
@@ -262,7 +263,8 @@ public partial class Shell : Window
             var p = new Limits(Value(Cash),Value(Cargo),Value(Tax),Value(Slip),Value(Freight));
             int a = Hubs[(string)Origin.SelectedItem], b = Hubs[(string)Destination.SelectedItem];
             bool old = History.IsChecked == true;
-            var result = await Task.Run(()=>Data.Scan(path,items,a,b,p,old,source.Token));
+            int strategy=Strategy.SelectedIndex;
+            var result = await Task.Run(()=>Data.Scan(path,items,a,b,p,old,source.Token,strategy));
             source.Token.ThrowIfCancellationRequested();
             deals = result.Deals;
             tradeStatus = result.Status;
