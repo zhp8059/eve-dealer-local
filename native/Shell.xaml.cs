@@ -77,7 +77,7 @@ public partial class Shell : Window
         Destination.SelectedIndex = 1;
         Origin.SelectionChanged += (_,_) => InvalidateDeals();
         Destination.SelectionChanged += (_,_) => InvalidateDeals();
-        foreach (var field in new[]{Cash,Cargo,Tax,Slip,Freight,Broker,Days,Share})
+        foreach (var field in new[]{Cash,Cargo,Tax,Slip,Freight,Broker,Days,Share,MinNet,MinRoi,MinDensity})
             field.TextChanged += (_,_) => InvalidateDeals();
         Strategy.SelectionChanged += (_,_) => InvalidateDeals();
         History.Click += (_,_) => InvalidateDeals();
@@ -320,7 +320,8 @@ public partial class Shell : Window
         try
         {
             static decimal Value(TextBox box) => decimal.Parse(box.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture);
-            var p = new Limits(Value(Cash),Value(Cargo),Value(Tax),Value(Slip),Value(Freight));
+            var p = new Limits(Value(Cash),Value(Cargo),Value(Tax),Value(Slip),Value(Freight),
+                Value(MinNet),Value(MinRoi),Value(MinDensity));
             int a = Hubs[(string)Origin.SelectedItem], b = Hubs[(string)Destination.SelectedItem];
             bool old = History.IsChecked == true;
             int strategy=listingMode?0:Strategy.SelectedIndex;

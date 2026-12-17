@@ -814,6 +814,11 @@ internal static class Checks
                         Require(salesGrid.Items[0] is RegionalSales {Volume:>0} && salesGrid.Items[4] is RegionalSales {Volume:null},"sort regional volume");
                         historyWin.Close();
                         var estimate=Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Single();
+                        var edge=p with {MinNet=estimate.Net,MinDensity=estimate.Density};
+                        int Filtered(Limits limits)=>Data.Scan(file,[item],1,3,limits,false,default,0,forecast).Deals.Count;
+                        Require(Filtered(edge)==1 && Filtered(edge with {MinNet=estimate.Net+0.01m})==0 &&
+                            Filtered(edge with {MinDensity=estimate.Density+0.01m})==0 &&
+                            Filtered(edge with {MinRoi=estimate.Roi*100+1})==0,"listing thresholds");
                         Require(estimate.Qty==3 && estimate.Net==10.5m && estimate.SellDays==6,"listing volume and fee");
                         Require(Data.Scan(file,[item],1,3,p,false,default).Deals.Count==0,"no instant bid");
                         using(var writer=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString()))

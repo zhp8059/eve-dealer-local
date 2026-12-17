@@ -177,7 +177,8 @@ internal static class Data
             long volume=monthly.GetValueOrDefault(item.Id);
             var result=listing==null?Trade.Match(item,asks[item.Id],bids[item.Id],left,avg):
                 listing.Estimate(item,asks[item.Id],bids[item.Id][0].Price,left,avg,volume);
-            return result!=null && volume>0?result with {Daily=volume/30m}:result;
+            if(result==null || result.Net<left.MinNet || result.Roi<left.MinRoi/100m || result.Density<left.MinDensity)return null;
+            return volume>0?result with {Daily=volume/30m}:result;
         }
         List<Deal> deals = [];
         foreach (var item in items)

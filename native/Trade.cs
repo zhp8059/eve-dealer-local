@@ -14,10 +14,12 @@ internal record Item(int Id, string Name, string English, string Group, decimal 
 }
 
 internal readonly record struct Order(decimal Price, long Qty, long Minimum = 1);
-internal record Limits(decimal Cash, decimal Cargo, decimal Tax, decimal Slip, decimal Freight)
+internal record Limits(decimal Cash, decimal Cargo, decimal Tax, decimal Slip, decimal Freight,
+    decimal MinNet=0, decimal MinRoi=0, decimal MinDensity=0)
 {
     public void Check()
     {
+        if(MinNet<0 || MinRoi<0 || MinDensity<0)throw new ArgumentException("筛选下限不能为负。");
         if (Cash <= 0 || Cargo <= 0 || Freight < 0 || Tax is < 0 or >= 100 || Slip is < 0 or >= 100)
             throw new ArgumentException("资金及货舱必须大于零，运费不能为负，税率和滑点应在 0 至 100% 之间。");
     }
