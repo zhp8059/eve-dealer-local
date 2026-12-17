@@ -383,6 +383,14 @@ internal static class Checks
                             Transfer.Trips([(.01m,1000000000L)],10000)==1000,"whole items and bulk freight");
                         var load=oneMove with {Quantity=1};
                         var shipping=Transfer.Checklist([load,load with {Owner="other"}],new(){[load.Type]=4},10,3);
+                        var repeatedLoad=load with {Quantity=3};
+                        var sizesByType=new Dictionary<int,decimal>{{load.Type,6}};
+                        var partialReturn=Transfer.Checklist([repeatedLoad],sizesByType,10,2,5,3);
+                        var fullReturn=Transfer.Checklist([repeatedLoad],sizesByType,10,2,5,3,true);
+                        Require(partialReturn.StartsWith($"合计 {18m:N3} m³ · 3 趟 · 运费 {57m:N2} ISK") &&
+                            fullReturn.StartsWith($"合计 {18m:N3} m³ · 3 趟 · 运费 {60m:N2} ISK") &&
+                            Transfer.Checklist([load,load with {Owner="other"}],sizesByType,10,0,5,3)
+                                .StartsWith($"合计 {12m:N3} m³ · 2 趟 · 运费 {10m:N2} ISK"),"return legs per route");
                         Require(shipping.StartsWith($"合计 {8m:N3} m³ · 2 趟 · 运费 {24m:N2} ISK") &&
                             Transfer.Checklist([load],new(),10,0).Contains("缺少体积") &&
                             Transfer.Checklist([load],new(){[load.Type]=11},10,0).Contains("单件超出"),"transfer estimate");

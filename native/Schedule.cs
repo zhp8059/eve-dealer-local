@@ -341,7 +341,11 @@ public partial class Shell
             }
             var capacity=Field("货舱 m³",Cargo.Text);
             var rate=Field("运费 ISK/m³",Freight.Text);
-            var hint=new TextBlock{Text="按所属方和路线分开装货，按单件体积降序依次装舱，趟数可能高于最优值。按实际体积计费，不含返程。Ctrl+A、Ctrl+C 可复制。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)};
+            var outbound=Field("去程 ISK/趟","0");
+            var inbound=Field("返程 ISK/趟","0");
+            var returnLast=new CheckBox{Content="每条路线末趟也返回",Foreground=Foreground,Margin=new Thickness(6),VerticalAlignment=VerticalAlignment.Center};
+            fields.Children.Add(returnLast);
+            var hint=new TextBlock{Text="按所属方和路线分开装货，按单件体积降序依次装舱，趟数可能高于最优值。体积费与往返固定费累加，报价已含往返时请将固定费填 0。Ctrl+A、Ctrl+C 可复制。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,8)};
             DockPanel.SetDock(hint,Dock.Top);
             body.Children.Add(hint);
             var report=new TextBox{IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
@@ -350,12 +354,16 @@ public partial class Shell
             void Refresh()
             {
                 static bool Read(TextBox box,out decimal value)=>decimal.TryParse(box.Text.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out value);
-                if(!Read(capacity,out var limit)||!Read(rate,out var cost)||limit<=0){report.Text="请填写正数货舱容量与非负运费。";return;}
-                try{report.Text=Transfer.Checklist(moves,sizes,limit,cost);}
+                if(!Read(capacity,out var limit)||!Read(rate,out var cost)||!Read(outbound,out var go)||
+                    !Read(inbound,out var back)||limit<=0){report.Text="请填写正数货舱容量与非负运费。";return;}
+                try{report.Text=Transfer.Checklist(moves,sizes,limit,cost,go,back,returnLast.IsChecked==true);}
                 catch(OverflowException){report.Text="数值过大，请检查货舱和费率。";}
             }
             capacity.TextChanged+=(_,_)=>Refresh();
             rate.TextChanged+=(_,_)=>Refresh();
+            outbound.TextChanged+=(_,_)=>Refresh();
+            inbound.TextChanged+=(_,_)=>Refresh();
+            returnLast.Click+=(_,_)=>Refresh();
             Refresh();
             dialog.ShowDialog();
         };

@@ -29,10 +29,17 @@ internal record Transfer(string Owner,string Name,int Type,string From,long Dest
         return trips;
     }
 
-    internal static string Checklist(IEnumerable<Transfer> rows,Dictionary<int,decimal>? sizes=null,decimal capacity=0,decimal rate=0)
+    internal static string Checklist(IEnumerable<Transfer> rows,Dictionary<int,decimal>? sizes=null,decimal capacity=0,decimal rate=0,
+        decimal outbound=0,decimal inbound=0,bool returnLast=false)
     {
-        if(sizes!=null && (capacity<=0 || rate<0))throw new ArgumentException("货舱须大于零，运费不能为负。");
-        decimal volume=0,trips=0;
+        if(sizes!=null && (capacity<=0 || rate<0 || outbound<0 || inbound<0))throw new ArgumentException("货舱须大于零，运费不能为负。");
+        decimal volume=0,trips=0,returns=0;
+        string Estimate(decimal space,decimal count,decimal back)
+        {
+            decimal byVolume=space*rate,goFee=count*outbound,backFee=back*inbound;
+            return $"{space:N3} m³ · {count:N0} 趟 · 运费 {byVolume+goFee+backFee:N2} ISK"+
+                $" · 体积费 {byVolume:N2} + 去程固定费 {goFee:N2} + 返程 {back:N0} 趟 {backFee:N2}";
+        }
         bool complete=true;
         var lines=new List<string>();
         foreach(var route in rows.GroupBy(x=>(x.Owner,x.From,x.Destination)))
@@ -53,14 +60,16 @@ internal record Transfer(string Owner,string Name,int Type,string From,long Dest
                     decimal count=Trips(route.Select(x=>(sizes[x.Type],x.Quantity)),capacity);
                     volume+=space;
                     trips+=count;
-                    lines.Add($"{space:N3} m³ · {count:N0} 趟 · 运费 {space*rate:N2} ISK");
+                    decimal back=returnLast?count:count-1;
+                    returns+=back;
+                    lines.Add(Estimate(space,count,back));
                 }
             }
             foreach(var item in route.OrderBy(x=>x.Name).ThenBy(x=>x.Type))
                 lines.Add($"{item.Name} × {item.Quantity}  [类型 {item.Type}]");
         }
         if(sizes!=null)lines.Insert(0,complete
-            ?$"合计 {volume:N3} m³ · {trips:N0} 趟 · 运费 {volume*rate:N2} ISK"
+            ?"合计 "+Estimate(volume,trips,returns)
             :"部分路线无法估算，暂不汇总。");
         return string.Join(Environment.NewLine,lines);
     }
