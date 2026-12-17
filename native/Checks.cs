@@ -222,6 +222,13 @@ internal static class Checks
                                 var valued=Materials.Read(target,681,2,10,1,false,null,false,prices);
                                 Require(valued.Rows.Single(m=>m.Id==38).Value==155*saved.Values[38],"public average");
                                 Console.WriteLine($"prices={saved.Values.Count} material38={valued.Rows.Single(m=>m.Id==38).Value}");
+                                var truncated=System.Text.Json.JsonSerializer.SerializeToElement(saved.Values.Take(1000)
+                                    .Select(x=>new {type_id=x.Key,average_price=x.Value}));
+                                bool partialRejected=false;
+                                try{PublicPrices.Save(prices,truncated,null,default);}
+                                catch(System.IO.InvalidDataException ex){partialRejected=ex.Message.Contains("80%");}
+                                Require(partialRejected && PublicPrices.Read(prices)?.Fetched==saved.Fetched,"partial price snapshot rejected");
+                                Require(PublicPrices.Save(prices,doc.RootElement,null,default).Values.Count==saved.Values.Count,"complete price refresh");
                                 using var empty=System.Text.Json.JsonDocument.Parse("[]");
                                 bool failed=false;
                                 try{PublicPrices.Save(prices,empty.RootElement,null,default);}

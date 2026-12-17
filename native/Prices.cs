@@ -15,8 +15,8 @@ internal record PublicPrices(DateTimeOffset Fetched,DateTimeOffset RefreshAfter,
         {
             using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
             var data=JsonSerializer.Deserialize<PublicPrices>(stream);
-            return data?.Values is {Count:>0} && data.Fetched<=DateTimeOffset.UtcNow &&
-                data.RefreshAfter>=data.Fetched && data.Values.Values.All(x=>x>0)?data:null;
+            return data?.Values is {Count:>=1000} && data.Fetched<=DateTimeOffset.UtcNow &&
+                data.RefreshAfter>=data.Fetched && data.Values.All(x=>x.Key>0 && x.Value>0)?data:null;
         }
         catch(Exception e) when(e is IOException or JsonException or UnauthorizedAccessException){return null;}
     }
@@ -37,6 +37,13 @@ internal record PublicPrices(DateTimeOffset Fetched,DateTimeOffset RefreshAfter,
             }
         }
         if(values.Count<1000)throw new InvalidDataException("均价记录不足，保留原缓存");
+        stop.ThrowIfCancellationRequested();
+        if(Read(path) is { } previous)
+        {
+            int retained=previous.Values.Keys.Count(values.ContainsKey);
+            if(retained<previous.Values.Count*0.8m)
+                throw new InvalidDataException($"新均价只覆盖旧报价 {retained:N0}/{previous.Values.Count:N0}，低于 80%，已保留原缓存。");
+        }
         var now=DateTimeOffset.UtcNow;
         var next=now.AddHours(1);
         var data=new PublicPrices(now,expires>next?expires.Value:next,values);
