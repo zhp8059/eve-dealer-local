@@ -235,7 +235,7 @@ public partial class Shell
         RefreshInputs();
         dependencies.Click+=(_,_)=>RefreshInputs();
         steps.SelectionChanged+=(_,_)=>RefreshInputs();
-        copy.Click+=(_,_)=>CopyShopping(cart,note);
+        copy.Click+=(_,_)=>CopyShopping(cart,message=>note.Text=message);
         return win;
     }
 }

@@ -55,6 +55,8 @@ internal static class Checks
                 Require(Trade.Match(item,[new(10,5,4)],[new(15,3)],p,0)==null,"ask minimum");
                 Require(Trade.Match(item,[new(10,4)],[new(20,4)],new(24,10,10,10,1),0)?.Net==8.4m,"fees");
                 Require(item.Matches("TRIT") && item.Matches("34") && item.Matches("三钛"),"search");
+                var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
+                w.Show();
                 Chain? sampleChain=null;
                 if(args.Length>2)
                 {
@@ -396,6 +398,34 @@ internal static class Checks
                         pilotChoices.Clear();
                         Require(Schedule.Build(file,[new(available with {Id=82,Type=12},1,1)],options:pilotChoices).Count==0 &&
                             pilotChoices.Single().Reason.Contains("3 → 5") && pilotChoices.Single().Reason.Contains("未记录 → 2"),"insufficient and unknown levels");
+                        var testWindow=w.ScheduleWindow(w,file,[corp,available with {Id=82,Type=12,Me=0}]);
+                        testWindow.ShowInTaskbar=false;
+                        testWindow.Opacity=0;
+                        testWindow.Width=680;
+                        testWindow.Height=460;
+                        testWindow.Show();
+                        var layout=(System.Windows.Controls.DockPanel)testWindow.Content;
+                        var actions=(System.Windows.Controls.WrapPanel)layout.Children[1];
+                        var details=(System.Windows.Controls.TextBox)layout.Children[2];
+                        var jobsGridPreview=(System.Windows.Controls.DataGrid)layout.Children[3];
+                        var candidatesGrid=(System.Windows.Controls.DataGrid)((System.Windows.Controls.Grid)layout.Children[4]).Children[0];
+                        for(int index=0;index<2;index++)
+                        {
+                            jobsGridPreview.SelectedIndex=index;
+                            ((System.Windows.Controls.Button)actions.Children[1]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                            for(int attempt=0;!actions.IsEnabled && attempt<200;attempt++)await Task.Delay(20);
+                            testWindow.UpdateLayout();
+                            Require(actions.IsEnabled && candidatesGrid.ActualHeight>=60 && details.ActualHeight>0 &&
+                                candidatesGrid.Items.Count==2-index,"small recommendation layout "+candidatesGrid.ActualHeight+" "+details.Text);
+                            if(index==0)
+                            {
+                                Require(details.Text.Contains("推荐 A #1"),"recommend button");
+                                candidatesGrid.SelectedIndex=1;
+                                Require(details.Text.Contains("B #2"),"select pilot detail");
+                            }
+                            else Require(details.Text.Contains("未记录 → 2") && !details.Text.Contains("A #1"),"refresh restricted pilot");
+                        }
+                        testWindow.Close();
                         var supplier=available with {Id=81,Type=10,Me=0};
                         var linked=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(supplier,3,1)],true);
                         Require(linked.Single(x=>x.Id==30).Parents=="81" && linked.Single(x=>x.Id==50).Parents=="" &&
@@ -515,8 +545,6 @@ internal static class Checks
                     }
                     finally{System.IO.File.Delete(file);}
                 }
-                var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
-                w.Show();
                 var skillPreview=w.SkillWindow(w,new(){["A · 1"]=new(){[3380]=5,[3387]=1},["B · 2"]=new(){[3380]=3}},"A · 1");
                 skillPreview.Opacity=0;
                 skillPreview.ShowInTaskbar=false;

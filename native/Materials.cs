@@ -303,10 +303,10 @@ internal static partial class Materials
 
 public partial class Shell
 {
-    static void CopyShopping(DataGrid grid,TextBlock result)
+    static void CopyShopping(DataGrid grid,Action<string> error)
     {
         try{Clipboard.SetText(string.Join(Environment.NewLine,grid.Items.Cast<Material>().Where(m=>m.Buy>0).Select(m=>$"{m.Name} {m.Buy}")));}
-        catch(System.Runtime.InteropServices.ExternalException){result.Text="剪贴板正忙，请稍后重试。";}
+        catch(System.Runtime.InteropServices.ExternalException){error("剪贴板正忙，请稍后重试。");}
     }
 
     async void ShowMaterials(object sender,RoutedEventArgs e)
@@ -432,7 +432,7 @@ public partial class Shell
             catch(Exception ex){if(current==revision)result.Text=ex.Message;}
             finally{compare.IsEnabled=calculate.IsEnabled=true;}
         }
-        copy.Click+=(_,_)=>CopyShopping(grid,result);
+        copy.Click+=(_,_)=>CopyShopping(grid,message=>result.Text=message);
         return win;
     }
 }

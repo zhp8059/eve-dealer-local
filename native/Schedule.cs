@@ -269,7 +269,9 @@ public partial class Shell
         actions.Children.Add(copy);
         var haul=new Button{Content="运输估算",Padding=new Thickness(6),Visibility=Visibility.Collapsed};
         actions.Children.Add(haul);
-        var status=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
+        var status=new TextBox{IsReadOnly=true,TextWrapping=TextWrapping.Wrap,MaxHeight=100,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Table.Background,Foreground=Table.Foreground,
+            Padding=new Thickness(5),Margin=new Thickness(0,4,0,4)};
         DockPanel.SetDock(status,Dock.Bottom);
         panel.Children.Add(status);
         DataGrid GridOf(params (string Label,string Key,int Width)[] cols)
@@ -287,7 +289,10 @@ public partial class Shell
             ("剩余","Blueprint.Remaining",100),("流程","CountText",100),("设施时间倍率","FactorText",150));
         panel.Children.Add(input);
         DockPanel.SetDock(input,Dock.Top);
-        win.SizeChanged+=(_,_)=>input.Height=Math.Max(70,win.ActualHeight*.32);
+        win.SizeChanged+=(_,_)=>{
+            input.Height=Math.Clamp((win.ActualHeight-360)*.55,68,win.ActualHeight*.32+68);
+            status.MaxHeight=Math.Clamp(win.ActualHeight*.15,54,110);
+        };
         input.ItemsSource=selected.Select(h=>new ScheduleInput(h)).ToList();
         var output=GridOf(("角色","Pilot",180),("槽","Slot",55),("蓝图","Name",175),("实例","Id",150),
             ("流程","Runs",70),("开始","Start",115),("完成","Finish",115),("工时","Duration",115),("前置实例","Parents",180));
@@ -301,6 +306,15 @@ public partial class Shell
         routes.Visibility=Visibility.Collapsed;
         var pilots=GridOf(("角色","Pilot",190),("状态","Status",95),("空闲槽","Slots",90),("预计工时","Duration",140),("技能与限制","Reason",480));
         pilots.Visibility=Visibility.Collapsed;
+        pilots.SelectionMode=DataGridSelectionMode.Single;
+        string recommendation="";
+        pilots.SelectionChanged+=(_,_)=>{
+            if(pilots.Visibility!=Visibility.Visible)return;
+            status.Text=recommendation;
+            if(pilots.SelectedItem is PilotOption choice)
+                status.Text+=Environment.NewLine+choice.Pilot+" · "+choice.Reason.Replace("、",Environment.NewLine);
+            status.ScrollToHome();
+        };
         results.Children.Add(pilots);
         results.Children.Add(routes);
         results.Children.Add(output);
@@ -394,7 +408,7 @@ public partial class Shell
             dialog.ShowDialog();
         };
         copy.Click+=(_,_)=>{
-            if(routes.Visibility!=Visibility.Visible){CopyShopping(cart,status);return;}
+            if(routes.Visibility!=Visibility.Visible){CopyShopping(cart,message=>status.Text=message);return;}
             var selectedMoves=SelectedMoves();
             try{Clipboard.SetText(Transfer.Checklist(selectedMoves));}
             catch(System.Runtime.InteropServices.ExternalException){status.Text="剪贴板正忙，请稍后重试。";}
@@ -416,8 +430,10 @@ public partial class Shell
                 var plan=await Task.Run(()=>Schedule.Build(file,[job],options:choices));
                 pilots.ItemsSource=choices.OrderBy(x=>x.Duration==null).ThenBy(x=>x.Duration).ToList();
                 pilots.Visibility=Visibility.Visible;
-                status.Text=(plan.Count==0?"暂无可排程角色":$"推荐 {plan[0].Pilot} · {plan[0].Duration}")+
-                    " · 单工单按最短工时比较，仅使用缓存与手工技能，未核对材料和军团职位。";
+                recommendation=(plan.Count==0?"暂无可排程角色":$"推荐 {plan[0].Pilot} · {plan[0].Duration}")+
+                    " · 单工单模拟，未核对材料和军团职位。选中角色可查看并复制详情。";
+                status.Text=recommendation;
+                pilots.SelectedIndex=0;
             }
             catch(Exception ex){status.Text=ex.Message;}
             finally{actions.IsEnabled=input.IsEnabled=true;}
