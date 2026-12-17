@@ -283,6 +283,14 @@ internal static class Checks
                             Require(Sync.CachedHistory(file,10000043,34)!.Days.Count==cached.Days.Count,"history rollback");
                         }
                         svc.Save(file,3,now,1,new(){[3]=new(34,false,5,1,1)});
+                        svc.Save(file,4,now-1200,1,new(){
+                            [4]=new(34,false,2,3,2),[5]=new(34,false,2,4,1),[6]=new(34,false,3,10,1),
+                            [7]=new(34,true,1,8,1),[8]=new(35,false,1,100,1)});
+                        var depth=Depth.Read(file,34,"A",4,"B",2);
+                        Require(depth.Origin.Asks.Count==2 && depth.Origin.Asks[0]==new Level(2,7,7,2,1) &&
+                            depth.Origin.Asks[1].Cumulative==17 && depth.Outbound==3 && depth.Return==null &&
+                            depth.Origin.Timestamp.Contains("过期") && depth.Risk.Contains("5 分钟"),"depth and timing");
+                        Require(Depth.Read(file,34,"A",1,"B",55).Outbound==null,"no fabricated spread");
                         var forecast=new ListingPlan(10,7,10);
                         Require(Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Count==0,"listing requires history");
                         var stamp=DateTime.UtcNow.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
@@ -372,6 +380,18 @@ internal static class Checks
                     w.UsePublicCache();
                     Require(w.ChooseLegacy()==args[1],"preserve legacy on public sync");
                     await w.LoadData(args[1]);
+                    var books=Depth.Read(args[1],34,"吉他",10000002,"艾玛",10000043);
+                    Require(books.Origin.Ask>0 && books.Destination.Bid>0 &&
+                        books.Origin.Asks.Last().Cumulative==books.Origin.Asks.Sum(l=>l.Quantity),"station depth");
+                    var product=w.DepthWindow(item,books,"历史快照");
+                    product.ShowInTaskbar=false;
+                    product.Opacity=0;
+                    product.Show();
+                    var bookPanel=(System.Windows.Controls.DockPanel)product.Content;
+                    ((System.Windows.Controls.ComboBox)bookPanel.Children[1]).SelectedIndex=3;
+                    Require(((System.Windows.Controls.DataGrid)bookPanel.Children[2]).Items.Count==books.Destination.Bids.Count,"book selector");
+                    product.Close();
+                    Console.WriteLine($"depth={books.Origin.Asks.Last().Cumulative} outbound={books.Outbound} return={books.Return}");
                     var route=Operations.Read(args[1]).Route("Jita","Amarr");
                     Require(route.Count>1 && route.First().Id==30000142 && route.Last().Id==30002187,"live route");
                     Console.WriteLine($"jumps={route.Count-1}");

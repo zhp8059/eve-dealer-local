@@ -105,7 +105,7 @@ public partial class Shell
 {
     void ShowHistory(object sender,RoutedEventArgs e)
     {
-        var selected=Table.SelectedItem switch{Item i=>i,Deal d=>d.Item,_=>null};
+        var selected=SelectedProduct;
         if(selected==null){SyncLabel.Text="先在物品库或贸易表选择一个商品。";return;}
         if(!File.Exists(Sync.Market)){SyncLabel.Text="请先同步当前路线以建立公开行情库。";return;}
         string hub=(string)Destination.SelectedItem;
