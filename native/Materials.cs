@@ -254,12 +254,12 @@ public partial class Shell
             {result.Text="安装费和运费必须是非负数。";return;}
             if(expand)
             {
-                if(inventory.IsChecked==true){result.Text="多层对比按全部材料计算，请先取消库存抵扣。";return;}
+                bool deduct=inventory.IsChecked==true;
                 compare.IsEnabled=calculate.IsEnabled=false;
                 result.Text="正在合并各层材料需求…";
                 try
                 {
-                    var chain=await Task.Run(()=>Materials.Expand(file,type,count,efficiency,multiplier,reaction,instance));
+                    var chain=await Task.Run(()=>Materials.Expand(file,type,count,efficiency,multiplier,reaction,instance,useStock:deduct));
                     if(current==revision && win.IsVisible)
                     {
                         result.Text="多层对比含所填安装费和运费。单层利润请点击计算。";

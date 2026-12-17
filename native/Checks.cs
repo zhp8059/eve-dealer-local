@@ -301,6 +301,9 @@ internal static class Checks
                         Require(deps.Single(x=>x.Input.Id==4).Source=="反应 · 蓝图 11" &&
                             deps.Single(x=>x.Input.Id==4).Input.Needed==6 &&
                             deps.Single(x=>x.Input.Id==5).Source=="采购","direct production dependencies");
+                        var reduced=Materials.Expand(file,2,1,8,1,false,available,useStock:true);
+                        Require(reduced.Steps[1].Runs==2 && reduced.Purchases.Single(m=>m.Id==1).Stock==1 &&
+                            reduced.Cash==12 && reduced.Inventory==10 && reduced.Cost==22,"scope and shared inputs");
                         var charged=expanded.Reprice(4,4).Reprice(1,6);
                         Require(charged.Cost==24 && charged.Installation==10 && charged.Steps[0].Make==2 &&
                             charged.Steps[1].Make==4 && charged.Direct==50 && expanded.Cost==14,"chain fees once");
@@ -325,11 +328,15 @@ internal static class Checks
                             db.Open();
                             using var cmd=db.CreateCommand();
                             cmd.CommandText="""
+                                INSERT INTO assets VALUES('char:2',91,4,4,77,'仓',0),('char:2',92,5,2,77,'仓',0);
                                 INSERT INTO blueprints VALUES('corp:1',50,2,-1,0,0,-1,6,'库',0),
                                     ('char:2',51,2,-1,0,0,-1,6,'库',0);
                                 """;
                             cmd.ExecuteNonQuery();
                         }
+                        var covered=Materials.Expand(file,2,1,8,1,false,available,useStock:true);
+                        Require(covered.Steps.Count==1 && covered.Purchases.All(m=>m.Buy==0) &&
+                            covered.Cash==0 && covered.Cost==null && covered.Inventory==null,"skip covered reaction and preserve missing price");
                         var corp=available with {Scope="corp:1",Id=50};
                         var second=available with {Id=51};
                         var purchases=new Work[]{new(available,1,1),new(second with {Me=0},1,1),new(corp with {Me=0},1,1)};
