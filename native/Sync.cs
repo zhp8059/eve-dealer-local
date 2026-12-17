@@ -22,7 +22,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         for(int attempt=0;;attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,url);
-            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.33 (+https://github.com/zhp8059/eve-dealer-local)");
+            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.34 (+https://github.com/zhp8059/eve-dealer-local)");
             if(url.StartsWith("https://esi.")) req.Headers.Add("X-Compatibility-Date","2026-08-18");
             var res = await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,stop);
             if(res.IsSuccessStatusCode) return res;
@@ -47,20 +47,29 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         foreach(var name in new[]{"groups.jsonl","types.jsonl"})
         {
             using var reader=new StreamReader(zip.GetEntry(name)?.Open()??throw new InvalidDataException(name));
-            while(reader.ReadLine() is string line)
+            int number=0;
+            try
             {
-                stop.ThrowIfCancellationRequested();
-                using var doc=JsonDocument.Parse(line);
-                var r=doc.RootElement;
-                int id=r.GetProperty("_key").GetInt32();
-                string en=Label(r,"en"), zh=Label(r,"zh");
-                string title=zh!=""?zh:en!=""?en:id.ToString();
-                if(name=="groups.jsonl"){groups.Add(id,(title,r.GetProperty("categoryID").GetInt32()));continue;}
-                if(!ids.Add(id)) throw new InvalidDataException("物品重复");
-                decimal size=r.TryGetProperty("packagedVolume",out var p)?p.GetDecimal():0;
-                if(size<=0 && r.TryGetProperty("volume",out var v)) size=v.GetDecimal();
-                int group=r.GetProperty("groupID").GetInt32();
-                items.Add(new(id,title,en,groups[group].Name,size){GroupId=group,CategoryId=groups[group].Category,Portion=r.TryGetProperty("portionSize",out var portion)?portion.GetInt32():1});
+                while(reader.ReadLine() is string line)
+                {
+                    number++;
+                    stop.ThrowIfCancellationRequested();
+                    using var doc=JsonDocument.Parse(line);
+                    var r=doc.RootElement;
+                    int id=r.GetProperty("_key").GetInt32();
+                    string en=Label(r,"en"), zh=Label(r,"zh");
+                    string title=zh!=""?zh:en!=""?en:id.ToString();
+                    if(name=="groups.jsonl"){groups.Add(id,(title,r.GetProperty("categoryID").GetInt32()));continue;}
+                    if(!ids.Add(id)) throw new InvalidDataException("物品重复");
+                    decimal size=r.TryGetProperty("packagedVolume",out var p)?p.GetDecimal():0;
+                    if(size<=0 && r.TryGetProperty("volume",out var v)) size=v.GetDecimal();
+                    int group=r.GetProperty("groupID").GetInt32();
+                    items.Add(new(id,title,en,groups[group].Name,size){GroupId=group,CategoryId=groups[group].Category,Portion=r.TryGetProperty("portionSize",out var portion)?portion.GetInt32():1});
+                }
+            }
+            catch(JsonException ex)
+            {
+                throw new InvalidDataException($"SDE {name} 第 {number} 行 JSON 解析失败 · {ex.Message}",ex);
             }
         }
         if(items.Count<50000) throw new InvalidDataException("SDE 物品数量不足");

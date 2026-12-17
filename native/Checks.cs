@@ -83,6 +83,24 @@ internal static class Checks
                         Require((long)query.ExecuteScalar()! ==0,"failed transaction rollback");
                     }
                     var svc=new Sync(_=>{},CancellationToken.None);
+                    string brokenJson=System.IO.Path.GetTempFileName();
+                    try
+                    {
+                        using(var zip=new System.IO.Compression.ZipArchive(System.IO.File.Create(brokenJson),System.IO.Compression.ZipArchiveMode.Create))
+                        using(var writer=new System.IO.StreamWriter(zip.CreateEntry("groups.jsonl").Open()))
+                        {
+                            writer.WriteLine("""{"_key":1,"categoryID":25}""");
+                            writer.WriteLine("{");
+                        }
+                        bool located=false;
+                        try{svc.Parse(brokenJson);}
+                        catch(System.IO.InvalidDataException ex)
+                        {
+                            located=ex.Message.Contains("groups.jsonl 第 2 行") && ex.InnerException is System.Text.Json.JsonException;
+                        }
+                        Require(located,"malformed SDE line diagnostics");
+                    }
+                    finally{System.IO.File.Delete(brokenJson);}
                     string target=System.IO.Path.GetTempFileName();
                     Item[] types;
                     try
@@ -124,7 +142,18 @@ internal static class Checks
                         var researchPanel=(System.Windows.Controls.DockPanel)researchPreview.Content;
                         var researchText=(System.Windows.Controls.TextBox)researchPanel.Children[1];
                         Require(researchText.Text.Contains("ME  8") && researchText.Text.Contains("TE  16"),"research preview");
-                        ((System.Windows.Controls.TextBox)((System.Windows.Controls.WrapPanel)researchPanel.Children[0]).Children[^1]).Text="0";
+                        var exampleFees=new ResearchFees(1000000,0.8m,4,0.25m,0.25m);
+                        Require(exampleFees.Cost(105,5)==1700 && exampleFees.Cost(210,5)==3400,"research index discount and taxes");
+                        var fields=((System.Windows.Controls.WrapPanel)researchPanel.Children[0]).Children.OfType<System.Windows.Controls.TextBox>().ToArray();
+                        fields[1].Text="1000000";
+                        fields[2].Text="5";
+                        Require(researchText.Text.Contains("费用 未估算"),"missing TE index");
+                        fields[3].Text="3";
+                        string FeeLine()=>researchText.Text.Split(Environment.NewLine)[0].Split("费用 ")[1];
+                        var quoted=FeeLine();
+                        fields[0].Text="0.5";
+                        Require(quoted.Contains("ISK") && quoted==FeeLine(),"time factor independent of research cost");
+                        fields[0].Text="0";
                         Require(researchText.Text.Contains("倍率须"),"invalid research factor");
                         researchPreview.Close();
                         var batch=Materials.Read(target,681,2,10,1,false,null);

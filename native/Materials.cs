@@ -413,7 +413,7 @@ public partial class Shell
         inputs.Children.Add(copy);
         var compare=new Button{Content="多层自产对比",Padding=new Thickness(8)};
         inputs.Children.Add(compare);
-        var research=new Button{Content="研究工时",Padding=new Thickness(8),Margin=new Thickness(4)};
+        var research=new Button{Content="研究工时与费用",Padding=new Thickness(8),Margin=new Thickness(4)};
         inputs.Children.Add(research);
         var library=new ComboBox{Width=250,Margin=new Thickness(4),VerticalAlignment=VerticalAlignment.Center,
             IsTextSearchEnabled=true};
