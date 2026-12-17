@@ -10,6 +10,8 @@ namespace Dealer;
 internal record Holding(string Scope,long Id,int Type,string Name,string Owner,string Kind,
     long Qty,int? Me,int? Te,int? Runs,string Place,string Job,long Stamp)
 {
+    public long Site {get;init;}
+    public string SiteName {get;init;}="";
     public string Remaining=>Kind=="原图 BPO"?"无限":Kind=="资产"?"—":Runs?.ToString()??"未知";
     public string Updated=>Stamp>0?DateTimeOffset.FromUnixTimeSeconds(Stamp).LocalDateTime.ToString("yyyy-MM-dd HH:mm"):"未知";
     public bool Matches(string query)=>query.Length==0 || Name.Contains(query,StringComparison.OrdinalIgnoreCase)
@@ -51,8 +53,9 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
             SELECT scope,item_id,coalesce(location_id,0),coalesce(t.name,t.name_en,'容器')||' #'||item_id||' · '||coalesce(location_flag,'—')
             FROM assets a LEFT JOIN types t ON a.type_id=t.type_id
             """,r=>containers[(r.GetString(0),r.GetInt64(1))]=(r.GetInt64(2),r.GetString(3)));
-        string Location(string scope,long id,string flag)
+        string Location(string scope,long id,string flag,out long site)
         {
+            site=0;
             Stack<string> parts=new();
             if(flag!="") parts.Push(flag);
             HashSet<long> seen=[];
@@ -62,6 +65,7 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
                 parts.Push(parent.Label);
                 id=parent.Parent;
             }
+            site=id;
             parts.Push(id==0?"未提供地点":places.GetValueOrDefault(id,$"地点未缓存 #{id}"));
             return string.Join(" / ",parts);
         }
@@ -80,8 +84,8 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
             bool bp=r.GetInt32(11)==1;
             string kind=!bp?"资产":qty==-2||runs>=0?"拷贝 BPC":qty==-1||qty>0?"原图 BPO":"未知";
             rows.Add(new(scope,id,r.GetInt32(2),r.GetString(3),owners.GetValueOrDefault(scope,scope),kind,
-                bp&&qty<0?1:qty,Num(5),Num(6),runs>=0?runs:null,Location(scope,r.GetInt64(8),r.GetString(9)),
-                jobs.GetValueOrDefault((scope,id),bp?"无已知占用":"—"),r.GetInt64(10)));
+                bp&&qty<0?1:qty,Num(5),Num(6),runs>=0?runs:null,Location(scope,r.GetInt64(8),r.GetString(9),out long site),
+                jobs.GetValueOrDefault((scope,id),bp?"无已知占用":"—"),r.GetInt64(10)){Site=site,SiteName=places.GetValueOrDefault(site,"未缓存地点")});
         });
         return rows;
     }
@@ -155,7 +159,7 @@ public partial class Shell
             var chosen=grid.SelectedItems.Cast<Holding>().ToList();
             if(chosen.Count==0||chosen.Any(h=>h.Kind is not ("原图 BPO" or "拷贝 BPC")))
             {summary.Text="请用 Ctrl 或 Shift 选择一张或多张实物蓝图。";return;}
-            ScheduleWindow(win,file,chosen).ShowDialog();
+            ScheduleWindow(win,file,chosen,rows).ShowDialog();
         };
         void Apply()
         {

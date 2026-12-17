@@ -58,10 +58,36 @@ internal static partial class Materials
             independent?PublicPrices.Read(priceFile??Sync.PriceFile):null);
     }
 
-    internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock,bool useOutput=false)
+    internal static Dictionary<int,long> StockAt(Microsoft.Data.Sqlite.SqliteTransaction tx,string scope,long? site)
+    {
+        using var cmd=tx.Connection!.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.Parameters.AddWithValue("$owner",scope);
+        cmd.CommandText="SELECT type_id,sum(quantity) FROM assets WHERE scope=$owner AND quantity>0 GROUP BY type_id";
+        if(site.HasValue)
+        {
+            if(site<=0)throw new ArgumentException("地点 ID 必须为正数。");
+            cmd.Parameters.AddWithValue("$site",site.Value);
+            cmd.CommandText="""
+                WITH RECURSIVE locations(id) AS (
+                    SELECT $site UNION
+                    SELECT a.item_id FROM assets a JOIN locations l ON a.location_id=l.id WHERE a.scope=$owner
+                )
+                SELECT type_id,sum(quantity) FROM assets WHERE scope=$owner AND quantity>0
+                AND location_id IN (SELECT id FROM locations) GROUP BY type_id
+                """;
+        }
+        Dictionary<int,long> stock=[];
+        using var r=cmd.ExecuteReader();
+        while(r.Read())stock[r.GetInt32(0)]=r.GetInt64(1);
+        return stock;
+    }
+
+    internal static List<Material> Shopping(string file,IEnumerable<Work> jobs,decimal factor,bool useStock,bool useOutput=false,long? site=null)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
+        Dictionary<string,Dictionary<int,long>> byOwner=[];
         Dictionary<(string Scope,int Id),Material> needs=[];
         Dictionary<(string Scope,int Id),long> supply=[];
         Dictionary<(string Scope,int Id),HashSet<int>> inputs=[];
@@ -70,7 +96,7 @@ internal static partial class Materials
         {
             if(!seen.Add((bp.Scope,bp.Id)))throw new ArgumentException("同一蓝图实例请合并流程后计算。");
             if(bp.Me is not int me)throw new ArgumentException(bp.Name+" 缺少 ME。");
-            var batch=Recipe(tx,file,bp.Type,runs,me,factor,false,bp,useStock,false,null,needs);
+            var batch=Recipe(tx,file,bp.Type,runs,me,factor,false,bp,false,false,null);
             if(useOutput && batch.Output>0)
             {
                 var product=(bp.Scope,batch.ProductId);
@@ -82,9 +108,16 @@ internal static partial class Materials
             {
                 var key=(bp.Scope,row.Id);
                 if(!needs.TryGetValue(key,out var previous))needs[key]=row;
-                else needs[key]=row with {Needed=checked(previous.Needed+row.Needed),Stock=checked(previous.Stock+row.Stock)};
+                else needs[key]=row with {Needed=checked(previous.Needed+row.Needed),Stock=0};
             }
         }
+        if(useStock)
+            foreach(var key in needs.Keys.ToArray())
+            {
+                if(!byOwner.TryGetValue(key.Scope,out var stock))byOwner[key.Scope]=stock=StockAt(tx,key.Scope,site);
+                var row=needs[key];
+                needs[key]=row with {Stock=Math.Min(row.Needed,stock.GetValueOrDefault(key.Id))};
+            }
         while(inputs.Count>0)
         {
             var ready=inputs.Keys.Where(k=>!inputs[k].Any(id=>inputs.ContainsKey((k.Scope,id)))).ToArray();
@@ -101,7 +134,7 @@ internal static partial class Materials
     }
 
     static Batch Recipe(Microsoft.Data.Sqlite.SqliteTransaction tx,string file,int blueprint,int runs,int me,
-        decimal factor,bool reaction,Holding? instance,bool useStock,bool independent,PublicPrices? prices,Dictionary<(string Scope,int Id),Material>? allocated=null)
+        decimal factor,bool reaction,Holding? instance,bool useStock,bool independent,PublicPrices? prices)
     {
         using var cmd=tx.Connection!.CreateCommand();
         cmd.Transaction=tx;
@@ -173,8 +206,7 @@ internal static partial class Materials
             int id=reader.GetInt32(0);
             if(independent)price=prices?.Values.GetValueOrDefault(id);
             long needed=Quantity(units,runs,me,factor,reaction);
-            long used=allocated?.GetValueOrDefault((instance!.Scope,id))?.Stock??0;
-            rows.Add(new(id,reader.GetString(1),units,needed,price>0?price:null,Math.Min(needed,stock.GetValueOrDefault(id)-used)));
+            rows.Add(new(id,reader.GetString(1),units,needed,price>0?price:null,Math.Min(needed,stock.GetValueOrDefault(id))));
         }
         if(rows.Count==0) throw new ArgumentException("无对应材料配方，请检查蓝图类型 ID 和活动。");
         return new(rows,product,output,independent?(prices?.Note??"暂无全服均价，请同步当前路线"):"旧库缓存均价"){ProductId=productId};

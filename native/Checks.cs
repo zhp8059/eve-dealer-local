@@ -364,6 +364,12 @@ internal static class Checks
                         Require(linked.Single(x=>x.Id==30).Parents=="81" && linked.Single(x=>x.Id==50).Parents=="" &&
                             linked.Single(x=>x.Id==30).Start>=linked.Single(x=>x.Id==81).Finish,"dependency order and isolation");
                         var shared=new Work[]{new(available,1,1),new(second,1,1),new(supplier,4,1)};
+                        Require(original.Site==6 && available.Site==77,"resolved sites");
+                        using(var siteDb=Data.Open(file))
+                        using(var siteTx=siteDb.BeginTransaction(deferred:true))
+                            Require(Materials.StockAt(siteTx,"char:1",6)[1]==2,"nested site stock");
+                        Require(Materials.Shopping(file,shared,1,true,true,6).Single(m=>m.Id==1).Buy==2 &&
+                            Materials.Shopping(file,shared,1,true,true,77).Single(m=>m.Id==1).Buy==1,"site shopping");
                         var gap=Materials.Shopping(file,shared,1,true,true).Single(m=>m.Id==1);
                         Require(gap.Needed==10 && gap.Stock==1 && gap.Planned==8 && gap.Buy==1 && gap.Purchase==10,"net shopping");
                         var isolated=Materials.Shopping(file,[new(available,1,1),new(corp,1,1),new(supplier,4,1)],1,true,true).Single(m=>m.Id==1);
@@ -379,6 +385,10 @@ internal static class Checks
                         Require(shortage,"shared output and stock counted once");
                         Require(Schedule.Build(file,shared,true,0.8m).Count==3,"material factor per job");
                         Require(Schedule.Build(file,[new(available,1,1),new(supplier,2,1)],true,1,true).Count==2,"stock covers shortage");
+                        bool remote=false;
+                        try{Schedule.Build(file,[new(available,1,1),new(supplier,2,1)],true,1,true,6);}
+                        catch(InvalidOperationException ex){remote=ex.Message.Contains("缺少 1");}
+                        Require(remote,"remote stock excluded");
                         bool circular=false;
                         try{Schedule.Build(file,[new(available with {Id=82,Type=12},1,1)],true);}
                         catch(InvalidOperationException ex){circular=ex.Message.Contains("循环");}

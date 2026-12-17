@@ -37,7 +37,7 @@ internal static class Schedule
         return result;
     }
 
-    internal static List<Planned> Build(string file,IEnumerable<Work> orders,bool dependencies=false,decimal materialFactor=1,bool useStock=false)
+    internal static List<Planned> Build(string file,IEnumerable<Work> orders,bool dependencies=false,decimal materialFactor=1,bool useStock=false,long? site=null)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
@@ -107,6 +107,7 @@ internal static class Schedule
                 foreach(int id in materials[i])
                     if(producers.TryGetValue((jobs[i].Blueprint.Scope,id),out var list))parents[i].UnionWith(list);
 
+            Dictionary<string,Dictionary<int,long>> byOwner=[];
             foreach(var (key,required) in demand)
             {
                 if(!supply.TryGetValue(key,out long made)||made>=required)continue;
@@ -116,8 +117,8 @@ internal static class Schedule
                 long stock=0;
                 if(useStock)
                 {
-                    cmd.CommandText="SELECT coalesce(sum(quantity),0) FROM assets WHERE scope=$owner AND type_id=$id AND quantity>0";
-                    stock=(long)cmd.ExecuteScalar()!;
+                    if(!byOwner.TryGetValue(key.Scope,out var balances))byOwner[key.Scope]=balances=Materials.StockAt(tx,key.Scope,site);
+                    stock=balances.GetValueOrDefault(key.Id);
                 }
                 if(stock>=required-made)continue;
                 cmd.CommandText="SELECT coalesce(name,name_en) FROM types WHERE type_id=$id";
@@ -206,7 +207,7 @@ internal static class Schedule
 
 public partial class Shell
 {
-    internal Window ScheduleWindow(Window owner,string file,List<Holding> selected)
+    internal Window ScheduleWindow(Window owner,string file,List<Holding> selected,List<Holding>? holdings=null)
     {
         var panel=new DockPanel{Margin=new Thickness(16)};
         var win=new Window{Owner=owner,Title="制造排程 · 本地模拟",Content=panel,Background=Background,Foreground=Foreground,
@@ -225,9 +226,17 @@ public partial class Shell
         actions.Children.Add(new TextBlock{Text="  设施材料倍率 ",VerticalAlignment=VerticalAlignment.Center});
         var factor=new TextBox{Text="1",Width=70,Padding=new Thickness(5),VerticalAlignment=VerticalAlignment.Center};
         actions.Children.Add(factor);
-        var inventory=new CheckBox{Content="抵扣各所属方全地点库存（含在用）",Foreground=Foreground,
+        var inventory=new CheckBox{Content="抵扣库存（含在用）",Foreground=Foreground,
             Margin=new Thickness(8),VerticalAlignment=VerticalAlignment.Center};
         actions.Children.Add(inventory);
+        var sites=new ComboBox{Width=200,IsEnabled=false,VerticalAlignment=VerticalAlignment.Center};
+        sites.Items.Add(new ComboBoxItem{Content="全部地点"});
+        var scopes=selected.Select(x=>x.Scope).ToHashSet();
+        foreach(var h in (holdings??selected).Where(h=>h.Kind=="资产" && h.Site>0 && scopes.Contains(h.Scope))
+            .DistinctBy(h=>h.Site).OrderBy(h=>h.SiteName).ThenBy(h=>h.Site))
+            sites.Items.Add(new ComboBoxItem{Content=$"{h.SiteName} #{h.Site}",Tag=h.Site});
+        sites.SelectedIndex=0;
+        actions.Children.Add(sites);
         var shopping=new Button{Content="批量采购",Padding=new Thickness(8)};
         actions.Children.Add(shopping);
         var copy=new Button{Content="复制多买",Padding=new Thickness(8),IsEnabled=false};
@@ -272,7 +281,8 @@ public partial class Shell
         input.BeginningEdit+=(_,_)=>Clear();
         input.Sorting+=(_,_)=>Clear();
         linked.Click+=(_,_)=>Clear();
-        inventory.Click+=(_,_)=>Clear();
+        inventory.Click+=(_,_)=>{sites.IsEnabled=inventory.IsChecked==true;Clear();};
+        sites.SelectionChanged+=(_,_)=>Clear();
         factor.TextChanged+=(_,_)=>Clear();
         copy.Click+=(_,_)=>CopyShopping(cart,status);
         button.Click+=async (_,_)=>await Calculate(false);
@@ -291,13 +301,14 @@ public partial class Shell
                 var jobs=input.Items.Cast<ScheduleInput>().Select(x=>x.Job()).ToList();
                 bool dependencies=linked.IsChecked==true;
                 bool deduct=inventory.IsChecked==true;
+                long? site=deduct?((ComboBoxItem)sites.SelectedItem).Tag as long?:null;
                 decimal multiplier=1;
                 if((procure||dependencies)&&!decimal.TryParse(factor.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out multiplier))
                     throw new ArgumentException("请填写设施材料倍率，例如 0.98。");
                 if(procure)
                 {
                     status.Text="正在合并材料需求…";
-                    var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct,dependencies));
+                    var rows=await Task.Run(()=>Materials.Shopping(file,jobs,multiplier,deduct,dependencies,site));
                     var total=Appraisal.Total(rows.Where(m=>m.Buy>0).Select(m=>m.Purchase).DefaultIfEmpty(0m));
                     cart.ItemsSource=rows;
                     copy.IsEnabled=rows.Any(m=>m.Buy>0);
@@ -305,7 +316,7 @@ public partial class Shell
                         (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+(dependencies?" · 已扣同所属方确定单产物":"")+" · 不含运费和安装费，未检查角色技能";
                     return;
                 }
-                var plan=await Task.Run(()=>Schedule.Build(file,jobs,dependencies,multiplier,deduct));
+                var plan=await Task.Run(()=>Schedule.Build(file,jobs,dependencies,multiplier,deduct,site));
                 output.ItemsSource=plan;
                 status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考"+(dependencies?" · 已核对匹配工单供需，未核对外购与物流":"");
             }
