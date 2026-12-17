@@ -424,7 +424,7 @@ public partial class Shell
             try
             {
                 var data=await Task.Run(()=>Invention.Read(file,type));
-                if(win.IsVisible && current==revision)InventionWindow(win,data).ShowDialog();
+                if(win.IsVisible && current==revision)InventionWindow(win,data,file==Sync.StaticFile?legacyFile:file).ShowDialog();
             }
             catch(Exception ex){if(current==revision)result.Text=ex.Message;}
             finally{invent.IsEnabled=true;}

@@ -143,6 +143,9 @@ internal static class Checks
                             find.CommandText="SELECT min(blueprint_type_id) FROM activity_products WHERE activity='invention' AND probability>0";
                             int sourceId=Convert.ToInt32(find.ExecuteScalar());
                             var sampleInvention=Invention.Read(target,sourceId,target+".missing");
+                            Require(sampleInvention.Required.Count>0 && sampleInvention.SkillReport([]).Contains("未记录") &&
+                                sampleInvention.SkillReport(sampleInvention.Required.ToDictionary(x=>x.Id,x=>x.Level)).Contains("缓存技能满足要求"),
+                                "real invention prerequisites");
                             var dialog=w.InventionWindow(w,sampleInvention);
                             dialog.ShowInTaskbar=false;
                             dialog.Opacity=0;
@@ -442,6 +445,20 @@ internal static class Checks
                         try{Materials.Shopping(file,[purchases[0],purchases[0]],1,false);}
                         catch(ArgumentException){repeatedCopy=true;}
                         Require(repeatedCopy,"duplicate purchase blueprint");
+                        var skillTrial=new Invention([new("目标",1,.5m)],[new(1,"材料",1,1,1)],[],"测试") {Required=[(3380,"工业",4),(3387,"量产",1)]};
+                        var skillDialog=w.InventionWindow(w,skillTrial,file);
+                        skillDialog.ShowInTaskbar=false;
+                        skillDialog.Opacity=0;
+                        skillDialog.Show();
+                        var skillPanel=(System.Windows.Controls.DockPanel)skillDialog.Content;
+                        var choosePilot=(System.Windows.Controls.ComboBox)((System.Windows.Controls.WrapPanel)skillPanel.Children[0]).Children[^1];
+                        var requirements=(System.Windows.Controls.TextBox)skillPanel.Children[1];
+                        for(int tick=0;choosePilot.Items.Count<3 && tick<200;tick++)await Task.Delay(20);
+                        choosePilot.SelectedIndex=1;
+                        Require(requirements.Text.Contains("未记录 1 项"),"invention unknown skill");
+                        choosePilot.SelectedIndex=2;
+                        Require(requirements.Text.Contains("差 1 级") && requirements.Text.Contains("未记录 0 项"),"invention pilot switch");
+                        skillDialog.Close();
                         var levels=Refining.Pilots(file);
                         Require(levels["A · 1"][3380]==5 && levels["B · 2"][3380]==3,"pilot refining profiles");
                         var compared=SkillDifference.Compare(levels["A · 1"],levels["B · 2"],[]);

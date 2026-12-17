@@ -18,6 +18,28 @@ internal record Invention(List<Invented> Products,List<Material> Inputs,Dictiona
         (34203,"放大装置",.6m,9),(34204,"等价装置",1.5m,3),(34205,"处理装置",1.1m,0),
         (34206,"对称装置",1,2),(34207,"优化的获取装置",1.9m,2),(34208,"优化的放大装置",.9m,7)];
 
+    internal List<(int Id,string Name,int Level)> Required {get;init;}=[];
+
+    internal string SkillReport(Dictionary<int,int>? levels)
+    {
+        if(Required.Count==0)return "配方未提供技能要求，无法判断。";
+        int unknown=0,shortfall=0;
+        List<string> lines=[];
+        foreach(var (id,name,level) in Required)
+        {
+            string detail=$"{name} #{id} · 需 {level} 级";
+            if(levels!=null)
+            {
+                if(!levels.TryGetValue(id,out int actual)){unknown++;detail+=" · 未记录";}
+                else if(actual<level){shortfall++;detail+=$" · 当前 {actual}，差 {level-actual} 级";}
+                else detail+=$" · 当前 {actual}，满足";
+            }
+            lines.Add(detail);
+        }
+        string summary=levels==null?"配方技能要求":shortfall+unknown==0?"缓存技能满足要求":$"等级不足 {shortfall} 项 · 未记录 {unknown} 项";
+        return summary+"（仅核对技能，成功率倍率仍需手填）"+Environment.NewLine+string.Join(Environment.NewLine,lines);
+    }
+
     internal List<InventionQuote> Compare(Invented product,int target,decimal extra,decimal skill)
     {
         if(target<1 || extra<0 || skill<=0 || product.Probability is <=0 or >1 || product.Runs<1)
@@ -63,6 +85,14 @@ internal record Invention(List<Invented> Products,List<Material> Inputs,Dictiona
         using(var r=cmd.ExecuteReader())
             while(r.Read())inputs.Add(new(r.GetInt32(0),r.GetString(1),r.GetInt64(2),r.GetInt64(2),null));
         if(inputs.Count==0 || inputs.Any(x=>x.Needed<=0))throw new ArgumentException("发明材料记录不完整。");
+        cmd.CommandText="""
+            SELECT s.skill_type_id,coalesce(t.name,t.name_en,'技能'),s.level
+            FROM activity_skills s LEFT JOIN types t ON t.type_id=s.skill_type_id
+            WHERE s.blueprint_type_id=$id AND s.activity='invention' ORDER BY s.skill_type_id
+            """;
+        List<(int,string,int)> required=[];
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())required.Add((r.GetInt32(0),r.GetString(1),r.GetInt32(2)));
         cmd.Parameters.Clear();
         cmd.CommandText="SELECT coalesce(average_price,0) FROM prices WHERE type_id=$type";
         var key=cmd.Parameters.AddWithValue("$type",0);
@@ -74,13 +104,13 @@ internal record Invention(List<Invented> Products,List<Material> Inputs,Dictiona
             prices[type]=value>0?value:null;
         }
         return new(products,inputs.Select(x=>x with {Reference=prices[x.Id]}).ToList(),prices,
-            independent?cache?.Note??"全服均价未同步":"旧库缓存均价");
+            independent?cache?.Note??"全服均价未同步":"旧库缓存均价"){Required=required};
     }
 }
 
 public partial class Shell
 {
-    internal Window InventionWindow(Window owner,Invention data)
+    internal Window InventionWindow(Window owner,Invention data,string? legacy=null)
     {
         var panel=new DockPanel{Margin=new Thickness(12)};
         var win=new Window{Owner=owner,Title="发明模拟 · 解码器对比",Content=panel,Background=Background,Foreground=Foreground,
@@ -101,6 +131,30 @@ public partial class Shell
         var runs=Field("目标流程","1");
         var skill=Field("技能倍率","1");
         var extra=Field("每次拷贝及安装费 ISK","0");
+        var pilot=new ComboBox{Width=220,Margin=new Thickness(4)};
+        pilot.Items.Add("查看技能要求");
+        pilot.SelectedIndex=0;
+        bar.Children.Add(pilot);
+        var requirements=new TextBox{IsReadOnly=true,TextWrapping=TextWrapping.Wrap,MaxHeight=95,
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Table.Background,Foreground=Table.Foreground,
+            Padding=new Thickness(5),Text=data.SkillReport(null)};
+        DockPanel.SetDock(requirements,Dock.Top);
+        panel.Children.Add(requirements);
+        Dictionary<string,Dictionary<int,int>> profiles=[];
+        pilot.SelectionChanged+=(_,_)=>{
+            requirements.Text=data.SkillReport(pilot.SelectedItem is string key?profiles.GetValueOrDefault(key):null);
+            requirements.ScrollToHome();
+        };
+        if(legacy!=null)win.Loaded+=async (_,_)=>{
+            try
+            {
+                profiles=await Task.Run(()=>Refining.Pilots(legacy));
+                if(!win.IsVisible)return;
+                foreach(var name in profiles.Keys)pilot.Items.Add(name);
+                if(profiles.Count==0)requirements.Text="旧库暂无角色。"+Environment.NewLine+data.SkillReport(null);
+            }
+            catch(Exception ex){requirements.Text="角色技能读取失败 · "+ex.Message+Environment.NewLine+data.SkillReport(null);}
+        };
         var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
         DockPanel.SetDock(note,Dock.Top);
         panel.Children.Add(note);
