@@ -56,7 +56,6 @@ internal static class Backup
         try
         {
             Copy(source,saved,"独立 SDE 库");
-            if(Sync.ReadStatic(saved).Length==0)throw new InvalidDataException("物品目录为空。");
         }
         catch(Exception ex)
         {
@@ -77,11 +76,11 @@ internal static class Backup
         return saved;
     }
 
-    internal static DatabaseInfo Copy(string source,string destination,string expectedKind)
+    internal static DatabaseInfo Copy(string source,string? destination,string expectedKind)
     {
-        if(File.Exists(destination) || new[]{"-wal","-shm","-journal"}.Any(s=>File.Exists(destination+s)))
+        if(destination!=null && (File.Exists(destination) || new[]{"-wal","-shm","-journal"}.Any(s=>File.Exists(destination+s))))
             throw new IOException("目标或其日志已存在，请使用新文件名。");
-        string temp=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!,Path.GetRandomFileName());
+        string temp=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination??source))!,Path.GetRandomFileName());
         using(File.Open(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
         try
         {
@@ -97,7 +96,9 @@ internal static class Backup
             }
             var info=Inspect(temp);
             if(info.Kind!=expectedKind)throw new InvalidDataException("来源库类型已改变，请重新检查。");
-            File.Move(temp,destination);
+            if(info.Kind=="独立 SDE 库" && Sync.ReadStatic(temp).Length==0)
+                throw new InvalidDataException("物品目录为空。");
+            if(destination!=null)File.Move(temp,destination);
             return info;
         }
         finally{File.Delete(temp);}
@@ -129,9 +130,11 @@ public partial class Shell
             return button;
         }
         var select=ActionButton("检查数据库或备份");
+        var automatic=ActionButton("查看 SDE 自动备份");
+        var drill=ActionButton("恢复演练");
         var save=ActionButton("在线备份");
         var restore=ActionButton("恢复到新文件");
-        save.IsEnabled=restore.IsEnabled=false;
+        drill.IsEnabled=save.IsEnabled=restore.IsEnabled=false;
         var status=Label("可选择原版 industry.db 或 data/csharp 下的 sde.db、stations.db。");
         string? source=null;
         DatabaseInfo? info=null;
@@ -145,17 +148,33 @@ public partial class Shell
             catch(Exception ex){status.Text="操作失败，原库未覆盖。"+ex.Message;}
             finally{busy=false;buttons.IsEnabled=true;}
         }
-        select.Click+=async (_,_)=>{
+        async Task SelectFile(bool backups)
+        {
             var open=new OpenFileDialog{Filter="SQLite|*.db;*.sqlite;*.sqlite3"};
+            if(backups)
+            {
+                open.InitialDirectory=Sync.StaticFile+".backups";
+                if(!Directory.Exists(open.InitialDirectory)){status.Text="尚无 SDE 自动备份目录。";return;}
+            }
             if(open.ShowDialog(win)!=true)return;
             source=open.FileName;
             info=null;
-            save.IsEnabled=restore.IsEnabled=false;
+            drill.IsEnabled=save.IsEnabled=restore.IsEnabled=false;
             await Perform(async ()=>{
                 status.Text="正在核对数据库结构和完整性…";
                 info=await Task.Run(()=>Backup.Inspect(source));
                 status.Text=$"{source}\n检查通过 · {info}";
-                save.IsEnabled=restore.IsEnabled=true;
+                drill.IsEnabled=save.IsEnabled=restore.IsEnabled=true;
+            });
+        }
+        select.Click+=async (_,_)=>await SelectFile(false);
+        automatic.Click+=async (_,_)=>await SelectFile(true);
+        drill.Click+=async (_,_)=>{
+            if(source==null||info==null)return;
+            await Perform(async ()=>{
+                status.Text="正在同目录生成临时副本并验证，完成后删除临时副本…";
+                var result=await Task.Run(()=>Backup.Copy(source,null,info.Kind));
+                status.Text=$"{source}\n恢复演练通过 · {result}\n临时副本已删除，当前数据库未切换。";
             });
         };
         async Task Export(bool recovering)

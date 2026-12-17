@@ -239,6 +239,7 @@ internal static class Checks
                             for(int i=0;i<8;i++)
                                 System.IO.File.WriteAllText(System.IO.Path.Combine(folder.FullName,$"auto-{i:D21}-{Guid.NewGuid():N}.db"),"old");
                             string saved=Backup.SaveStatic(target,_=>{});
+                            Require(Backup.Copy(saved,null,"独立 SDE 库").Types==types.Length,"SDE restore drill");
                             Require(folder.GetFiles().Length==8 && System.IO.File.ReadAllText(manual)=="keep" &&
                                 Sync.ReadStatic(saved,build).Length==types.Length,"verified SDE retention and manual isolation");
                         }
@@ -316,6 +317,7 @@ internal static class Checks
                             var info=Backup.Inspect(file);
                             Require(before.Bytes>0 && info.FreeBytes>=1048576 && info.Bytes>info.FreeBytes &&
                                 info.ToString().Contains("可复用空闲页"),"WAL snapshot free pages");
+                            Require(Backup.Copy(file,null,info.Kind).Characters==2,"live restore drill");
                             Require(Backup.Copy(file,backup,info.Kind).Characters==2,"online backup");
                             setup.CommandText="INSERT INTO types VALUES(35)";
                             setup.ExecuteNonQuery();
