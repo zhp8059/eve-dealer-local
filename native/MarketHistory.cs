@@ -159,7 +159,7 @@ public partial class Shell
         HistoryWindow(selected,Sync.Market).ShowDialog();
     }
 
-    internal static RegionalSales[] CompareHistory(string file,int type)
+    internal static RegionalSales[] CompareHistory(string file,int type,int days)
     {
         var now=DateTimeOffset.UtcNow;
         var today=DateOnly.FromDateTime(now.UtcDateTime);
@@ -168,7 +168,7 @@ public partial class Shell
             if(data==null)return new RegionalSales(pair.Key,null,null,null,"未缓存");
             if(data.Fetched>now || data.Expires<data.Fetched)
                 return new RegionalSales(pair.Key,null,null,null,"时间异常");
-            var (volume,price)=data.Summary(30,today);
+            var (volume,price)=data.Summary(days,today);
             string state=data.Expires<=now?"已过期":price==null?"无成交":"有效";
             return new RegionalSales(pair.Key,volume,price,data.Fetched.LocalDateTime,state);
         }).ToArray();
@@ -192,13 +192,18 @@ public partial class Shell
         win.SizeChanged+=(_,_)=>scroll.MaxHeight=Math.Max(80,win.ActualHeight-250);
         DockPanel.SetDock(scroll,Dock.Top);
         panel.Children.Add(scroll);
+        var period=new ComboBox{ItemsSource=new[]{7,30,90},SelectedIndex=1,Width=70};
+        var range=new StackPanel{Orientation=Orientation.Horizontal};
+        range.Children.Add(new Label{Content="星域对比与趋势图天数",Target=period,Foreground=Foreground});
+        range.Children.Add(period);
+        details.Children.Add(range);
         var comparison=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,Background=Table.Background,Foreground=Table.Foreground,
             RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
             HeadersVisibility=DataGridHeadersVisibility.Column,ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
-        foreach(var (title,key,format,width) in new[]{("中心所在星域","Hub","",125),("30 天成交","Volume","N0",120),
+        foreach(var (title,key,format,width) in new[]{("中心所在星域","Hub","",125),("成交数量","Volume","N0",120),
             ("加权均价 ISK","Price","N2",140),("采集时间","Fetched","MM-dd HH:mm",125),("缓存","State","",95)})
             comparison.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(key){StringFormat=format,TargetNullValue="—"},Width=width});
-        var compare=new Expander{Header="五大星域近 30 天对比 · 仅读本地缓存",Content=comparison,Foreground=Foreground};
+        var compare=new Expander{Header="五大星域对比 · 仅读本地缓存",Content=comparison,Foreground=Foreground};
         details.Children.Add(compare);
         int revision=0;
         async Task Compare()
@@ -207,20 +212,20 @@ public partial class Shell
             comparison.ItemsSource=null;
             try
             {
-                var rows=await Task.Run(()=>CompareHistory(file,selected.Id));
+                int days=(int)period.SelectedItem;
+                var rows=await Task.Run(()=>CompareHistory(file,selected.Id,days));
                 if(request==revision)comparison.ItemsSource=rows;
             }
             catch(Exception ex){if(request==revision)summary.Text+="\n对比读取失败："+ex.Message;}
         }
         compare.Expanded+=async (_,_)=>await Compare();
-        var period=new ComboBox{ItemsSource=new[]{7,30,90},SelectedIndex=1,Width=70,HorizontalAlignment=HorizontalAlignment.Left};
         var chart=new Canvas{Height=114,ClipToBounds=true};
         var legend=new TextBlock{TextWrapping=TextWrapping.Wrap};
         var graphs=new StackPanel();
-        graphs.Children.Add(period);
+
         graphs.Children.Add(chart);
         graphs.Children.Add(legend);
-        var trends=new Expander{Header="成交趋势 · 选择天数 · 橙线为日均价，蓝柱为成交量",Content=graphs,IsExpanded=win.Height>=700,Foreground=Foreground};
+        var trends=new Expander{Header="成交趋势 · 橙线为日均价，蓝柱为成交量",Content=graphs,IsExpanded=win.Height>=700,Foreground=Foreground};
         details.Children.Add(trends);
         HistorySeries? displayed=null;
         void Draw()
@@ -229,7 +234,10 @@ public partial class Shell
                 legend.Text=displayed.Plot(chart,days,DateOnly.FromDateTime(DateTime.UtcNow));
         }
         chart.SizeChanged+=(_,_)=>Draw();
-        period.SelectionChanged+=(_,_)=>Draw();
+        period.SelectionChanged+=async (_,_)=>{
+            Draw();
+            if(compare.IsExpanded)await Compare();
+        };
         var table=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,Background=Table.Background,Foreground=Table.Foreground,
             RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
             ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};

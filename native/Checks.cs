@@ -754,7 +754,12 @@ internal static class Checks
                         using var sampleHistory=System.Text.Json.JsonDocument.Parse($"[{{\"date\":\"{stamp}\",\"average\":5,\"volume\":150}}]");
                         svc.SaveHistory(file,3,34,sampleHistory.RootElement,null);
                         svc.SaveHistory(file,10000002,34,sampleHistory.RootElement,null);
-                        var regions=Shell.CompareHistory(file,34);
+                        string older=DateTime.UtcNow.AddDays(-20).ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+                        using var priorDay=System.Text.Json.JsonDocument.Parse($"[{{\"date\":\"{older}\",\"average\":10,\"volume\":50}}]");
+                        svc.SaveHistory(file,10000032,34,priorDay.RootElement,null);
+                        var regions=Shell.CompareHistory(file,34,30);
+                        Require(regions.Single(r=>r.Hub=="多迪谢").Volume==50 &&
+                            Shell.CompareHistory(file,34,7).Single(r=>r.Hub=="多迪谢") is {Volume:0,Price:null},"regional sales period");
                         Require(regions.Length==5 && regions.Single(r=>r.Hub=="吉他") is {Volume:150,Price:5} &&
                             regions.Single(r=>r.Hub=="赫克") is {Volume:null,Price:null,State:"未缓存"},"regional sales cache isolation");
                         var historyWin=w.HistoryWindow(item,file);
@@ -771,6 +776,17 @@ internal static class Checks
                         historyWin.UpdateLayout();
                         Require(hubPicker.Items.Count==5 && historyWin.Title.Contains("吉他") && historyTable.ActualHeight>80 &&
                             historyTable.Items.Count==1 && historyTable.Items[0] is MarketDay {Volume:150},"region history switch");
+                        var infoPanel=(System.Windows.Controls.StackPanel)((System.Windows.Controls.ScrollViewer)historyPanel.Children[1]).Content;
+                        var interval=(System.Windows.Controls.ComboBox)((System.Windows.Controls.StackPanel)infoPanel.Children[1]).Children[1];
+                        var expander=(System.Windows.Controls.Expander)infoPanel.Children[2];
+                        var salesGrid=(System.Windows.Controls.DataGrid)expander.Content;
+                        expander.IsExpanded=true;
+                        interval.SelectedItem=90;
+                        interval.SelectedItem=7;
+                        for(int wait=0;wait<100 && salesGrid.Items.Count==0;wait++)await Task.Delay(20);
+                        Require(salesGrid.Items.Count==5 && salesGrid.Items.Cast<RegionalSales>().Single(x=>x.Hub=="多迪谢").Volume==0,"latest comparison period");
+                        salesGrid.Items.SortDescriptions.Add(new("Volume",System.ComponentModel.ListSortDirection.Descending));
+                        Require(salesGrid.Items[0] is RegionalSales {Volume:>0} && salesGrid.Items[4] is RegionalSales {Volume:null},"sort regional volume");
                         historyWin.Close();
                         var estimate=Data.Scan(file,[item],1,3,p,false,default,0,forecast).Deals.Single();
                         Require(estimate.Qty==3 && estimate.Net==10.5m && estimate.SellDays==6,"listing volume and fee");
