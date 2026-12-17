@@ -146,6 +146,11 @@ internal static class Checks
                             Require(sampleInvention.Required.Count>0 && sampleInvention.SkillReport([]).Contains("未记录") &&
                                 sampleInvention.SkillReport(sampleInvention.Required.ToDictionary(x=>x.Id,x=>x.Level)).Contains("缓存技能满足要求"),
                                 "real invention prerequisites");
+                            var standard=Invention.Read(target,683,target+".missing");
+                            var trained=new Dictionary<int,int>{{11442,4},{11454,5},{21790,4}};
+                            Require(standard.SkillFactor(trained)==1.4m && standard.SkillFactor([])==null,"invention skill factor");
+                            trained[21790]=0;
+                            Require(standard.SkillFactor(trained)==null,"insufficient encryption");
                             var dialog=w.InventionWindow(w,sampleInvention);
                             dialog.ShowInTaskbar=false;
                             dialog.Opacity=0;
@@ -458,6 +463,10 @@ internal static class Checks
                         Require(requirements.Text.Contains("未记录 1 项"),"invention unknown skill");
                         choosePilot.SelectedIndex=2;
                         Require(requirements.Text.Contains("差 1 级") && requirements.Text.Contains("未记录 0 项"),"invention pilot switch");
+                        var skillResults=(System.Windows.Controls.DataGrid)skillPanel.Children[^1];
+                        Require(skillResults.Items.Count==0,"no stale invention results");
+                        choosePilot.SelectedIndex=0;
+                        Require(skillResults.Items.Count==9,"manual invention fallback");
                         skillDialog.Close();
                         var levels=Refining.Pilots(file);
                         Require(levels["A · 1"][3380]==5 && levels["B · 2"][3380]==3,"pilot refining profiles");

@@ -20,6 +20,16 @@ internal record Invention(List<Invented> Products,List<Material> Inputs,Dictiona
 
     internal List<(int Id,string Name,int Level)> Required {get;init;}=[];
 
+    internal decimal? SkillFactor(Dictionary<int,int> levels)
+    {
+        // Standard T2 formula: https://wiki.eveuniversity.org/Invention
+        var encryption=Required.Where(x=>x.Id is 21790 or 21791 or 23087 or 23121 or 52308 or 55025).ToArray();
+        if(Required.Count!=3 || encryption.Length!=1 || Required.Any(x=>x.Id==3408 ||
+            !levels.TryGetValue(x.Id,out int n) || n<x.Level || n is <0 or >5))return null;
+        int method=encryption[0].Id;
+        return 1m+Required.Where(x=>x.Id!=method).Sum(x=>levels[x.Id])/30m+levels[method]/40m;
+    }
+
     internal string SkillReport(Dictionary<int,int>? levels)
     {
         if(Required.Count==0)return "配方未提供技能要求，无法判断。";
@@ -37,7 +47,7 @@ internal record Invention(List<Invented> Products,List<Material> Inputs,Dictiona
             lines.Add(detail);
         }
         string summary=levels==null?"配方技能要求":shortfall+unknown==0?"缓存技能满足要求":$"等级不足 {shortfall} 项 · 未记录 {unknown} 项";
-        return summary+"（仅核对技能，成功率倍率仍需手填）"+Environment.NewLine+string.Join(Environment.NewLine,lines);
+        return summary+Environment.NewLine+string.Join(Environment.NewLine,lines);
     }
 
     internal List<InventionQuote> Compare(Invented product,int target,decimal extra,decimal skill)
@@ -129,11 +139,13 @@ public partial class Shell
             return box;
         }
         var runs=Field("目标流程","1");
-        var skill=Field("技能倍率","1");
+        var skill=Field("手填倍率","1");
         var extra=Field("每次拷贝及安装费 ISK","0");
         var pilot=new ComboBox{Width=220,Margin=new Thickness(4)};
         pilot.Items.Add("查看技能要求");
         pilot.SelectedIndex=0;
+        var automatic=new CheckBox{Content="角色倍率",IsEnabled=false,Foreground=Foreground,VerticalAlignment=VerticalAlignment.Center};
+        bar.Children.Add(automatic);
         bar.Children.Add(pilot);
         var requirements=new TextBox{IsReadOnly=true,TextWrapping=TextWrapping.Wrap,MaxHeight=95,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Background=Table.Background,Foreground=Table.Foreground,
@@ -141,10 +153,6 @@ public partial class Shell
         DockPanel.SetDock(requirements,Dock.Top);
         panel.Children.Add(requirements);
         Dictionary<string,Dictionary<int,int>> profiles=[];
-        pilot.SelectionChanged+=(_,_)=>{
-            requirements.Text=data.SkillReport(pilot.SelectedItem is string key?profiles.GetValueOrDefault(key):null);
-            requirements.ScrollToHome();
-        };
         if(legacy!=null)win.Loaded+=async (_,_)=>{
             try
             {
@@ -170,17 +178,36 @@ public partial class Shell
             grid.ItemsSource=null;
             try
             {
+                bool usePilot=automatic.IsChecked==true;
+                skill.IsEnabled=!usePilot;
+                decimal multiplier=1;
+                if(usePilot)
+                {
+                    var levels=profiles[(string)pilot.SelectedItem];
+                    if(data.SkillFactor(levels) is not decimal computed)
+                        throw new ArgumentException("技能不足、记录不全或配方不受支持。取消角色倍率可手动模拟。");
+                    multiplier=computed;
+                }
                 if(product.SelectedItem is not Invented selected || !int.TryParse(runs.Text,out var n) ||
-                    !decimal.TryParse(skill.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier) ||
+                    (!usePilot && !decimal.TryParse(skill.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out multiplier)) ||
                     !decimal.TryParse(extra.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var cost))
                     throw new ArgumentException("请检查流程、倍率和费用，小数使用英文句点。");
                 var rows=data.Compare(selected,n,cost,multiplier);
                 grid.ItemsSource=rows.OrderBy(x=>x.Whole??decimal.MaxValue).ToList();
-                note.Text=data.Source+" · 单次材料："+string.Join("、",data.Inputs.Select(x=>$"{x.Name} × {x.Needed}"+(x.Reference==null?"（缺价）":"")))+
+                note.Text=$"{data.Source} · {(usePilot?"角色":"手填")}倍率 {multiplier:0.######} · 单次材料："+string.Join("、",data.Inputs.Select(x=>$"{x.Name} × {x.Needed}"+(x.Reference==null?"（缺价）":"")))+
                     "\n按整张期望总额排序，分摊仅计目标流程。费用默认 0，请补填。仅模拟，不保证成功，未计后续制造。";
             }
             catch(Exception ex){note.Text=ex.Message;}
         }
+        pilot.SelectionChanged+=(_,_)=>{
+            var levels=pilot.SelectedItem is string key?profiles.GetValueOrDefault(key):null;
+            requirements.Text=data.SkillReport(levels);
+            requirements.ScrollToHome();
+            automatic.IsEnabled=levels!=null;
+            automatic.IsChecked=automatic.IsEnabled;
+            Refresh();
+        };
+        automatic.Click+=(_,_)=>Refresh();
         product.SelectionChanged+=(_,_)=>Refresh();
         foreach(var box in new[]{runs,skill,extra})box.TextChanged+=(_,_)=>Refresh();
         Refresh();
