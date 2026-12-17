@@ -1,0 +1,135 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+
+namespace Dealer;
+
+internal record Invented(string Name,int Runs,decimal Probability)
+{
+    public override string ToString()=>Name;
+}
+internal record InventionQuote(string Decoder,decimal Chance,int Runs,decimal? Attempt,decimal? PerRun,decimal? Allocated,decimal? Whole);
+internal record Invention(List<Invented> Products,List<Material> Inputs,Dictionary<int,decimal?> Prices,string Source)
+{
+    // Same type IDs and modifiers as app/dealer/invention.py.
+    static readonly (int Id,string Name,decimal Chance,int Runs)[] Options=[
+        (0,"不使用",1,0),(34201,"加速装置",1.2m,1),(34202,"获取装置",1.8m,4),
+        (34203,"放大装置",.6m,9),(34204,"等价装置",1.5m,3),(34205,"处理装置",1.1m,0),
+        (34206,"对称装置",1,2),(34207,"优化的获取装置",1.9m,2),(34208,"优化的放大装置",.9m,7)];
+
+    internal List<InventionQuote> Compare(Invented product,int target,decimal extra,decimal skill)
+    {
+        if(target<1 || extra<0 || skill<=0 || product.Probability is <=0 or >1 || product.Runs<1)
+            throw new ArgumentException("请检查目标流程、倍率、费用及配方概率。");
+        decimal? baseCost=Appraisal.Total(Inputs.Select(x=>x.Value))+extra;
+        List<InventionQuote> rows=[];
+        foreach(var option in Options)
+        {
+            decimal chance=Math.Min(1m,product.Probability*skill*option.Chance);
+            if(chance==0)throw new ArgumentException("成功率过低。");
+            int runs=checked(product.Runs+option.Runs);
+            decimal? attempt=baseCost+(option.Id==0?0m:Prices.GetValueOrDefault(option.Id));
+            decimal? success=attempt/chance;
+            rows.Add(new(option.Name,chance,runs,attempt,success/runs,success*target/runs,success*decimal.Ceiling((decimal)target/runs)));
+        }
+        return rows;
+    }
+
+    internal static Invention Read(string file,int id,string? priceFile=null)
+    {
+        using var db=Data.Open(file);
+        using var tx=db.BeginTransaction(deferred:true);
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.Parameters.AddWithValue("$id",id);
+        cmd.CommandText="""
+            SELECT p.product_type_id,coalesce(t.name,t.name_en,'蓝图'),p.quantity,p.probability
+            FROM activity_products p LEFT JOIN types t ON t.type_id=p.product_type_id
+            WHERE p.blueprint_type_id=$id AND p.activity='invention' ORDER BY p.product_type_id
+            """;
+        List<Invented> products=[];
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())products.Add(new($"{r[1]} #{r[0]}",r.GetInt32(2),r.IsDBNull(3)?0:(decimal)r.GetDouble(3)));
+        if(products.Count==0)throw new ArgumentException("未找到发明产物，请输入发明来源蓝图 ID。");
+        bool independent=file==Sync.StaticFile || priceFile!=null;
+        var cache=independent?PublicPrices.Read(priceFile??Sync.PriceFile):null;
+        cmd.CommandText="""
+            SELECT m.material_type_id,coalesce(t.name,t.name_en,cast(m.material_type_id as text)),m.quantity
+            FROM activity_materials m LEFT JOIN types t ON t.type_id=m.material_type_id
+            WHERE m.blueprint_type_id=$id AND m.activity='invention'
+            """;
+        List<Material> inputs=[];
+        using(var r=cmd.ExecuteReader())
+            while(r.Read())inputs.Add(new(r.GetInt32(0),r.GetString(1),r.GetInt64(2),r.GetInt64(2),null));
+        if(inputs.Count==0 || inputs.Any(x=>x.Needed<=0))throw new ArgumentException("发明材料记录不完整。");
+        cmd.Parameters.Clear();
+        cmd.CommandText="SELECT coalesce(average_price,0) FROM prices WHERE type_id=$type";
+        var key=cmd.Parameters.AddWithValue("$type",0);
+        Dictionary<int,decimal?> prices=[];
+        foreach(int type in inputs.Select(x=>x.Id).Concat(Options.Select(x=>x.Id)).Where(x=>x>0).Distinct())
+        {
+            key.Value=type;
+            decimal? value=independent?cache?.Values.GetValueOrDefault(type):Convert.ToDecimal(cmd.ExecuteScalar());
+            prices[type]=value>0?value:null;
+        }
+        return new(products,inputs.Select(x=>x with {Reference=prices[x.Id]}).ToList(),prices,
+            independent?cache?.Note??"全服均价未同步":"旧库缓存均价");
+    }
+}
+
+public partial class Shell
+{
+    internal Window InventionWindow(Window owner,Invention data)
+    {
+        var panel=new DockPanel{Margin=new Thickness(12)};
+        var win=new Window{Owner=owner,Title="发明模拟 · 解码器对比",Content=panel,Background=Background,Foreground=Foreground,
+            FontFamily=FontFamily,FontSize=14,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+            Width=Math.Min(1050,SystemParameters.WorkArea.Width),Height=Math.Min(580,SystemParameters.WorkArea.Height)};
+        var bar=new WrapPanel();
+        DockPanel.SetDock(bar,Dock.Top);
+        panel.Children.Add(bar);
+        var product=new ComboBox{ItemsSource=data.Products,SelectedIndex=0,Width=250,Margin=new Thickness(4)};
+        bar.Children.Add(product);
+        TextBox Field(string label,string value)
+        {
+            bar.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center});
+            var box=new TextBox{Text=value,Width=95,Margin=new Thickness(4),Padding=new Thickness(4)};
+            bar.Children.Add(box);
+            return box;
+        }
+        var runs=Field("目标流程","1");
+        var skill=Field("技能倍率","1");
+        var extra=Field("每次拷贝及安装费 ISK","0");
+        var note=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
+        DockPanel.SetDock(note,Dock.Top);
+        panel.Children.Add(note);
+        var grid=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,Background=Table.Background,Foreground=Table.Foreground,
+            RowBackground=Table.RowBackground,AlternatingRowBackground=Table.AlternatingRowBackground,RowHeight=Table.RowHeight,
+            HeadersVisibility=DataGridHeadersVisibility.Column,ColumnHeaderStyle=(Style)FindResource(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader))};
+        foreach(var (label,key,width,format) in new[]{("解码器","Decoder",158,""),("成功率","Chance",100,"P2"),("每张流程","Runs",95,"N0"),
+            ("单次成本","Attempt",135,"N2"),("每流程期望","PerRun",145,"N2"),("目标分摊","Allocated",145,"N2"),("整张期望总额","Whole",165,"N2")})
+            grid.Columns.Add(new DataGridTextColumn{Header=label,Width=width,Binding=new Binding(key){TargetNullValue="缺价",StringFormat=format}});
+        panel.Children.Add(grid);
+        void Refresh()
+        {
+            grid.ItemsSource=null;
+            try
+            {
+                if(product.SelectedItem is not Invented selected || !int.TryParse(runs.Text,out var n) ||
+                    !decimal.TryParse(skill.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var multiplier) ||
+                    !decimal.TryParse(extra.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var cost))
+                    throw new ArgumentException("请检查流程、倍率和费用，小数使用英文句点。");
+                var rows=data.Compare(selected,n,cost,multiplier);
+                grid.ItemsSource=rows.OrderBy(x=>x.Whole??decimal.MaxValue).ToList();
+                note.Text=data.Source+" · 单次材料："+string.Join("、",data.Inputs.Select(x=>$"{x.Name} × {x.Needed}"+(x.Reference==null?"（缺价）":"")))+
+                    "\n按整张期望总额排序，分摊仅计目标流程。费用默认 0，请补填。仅模拟，不保证成功，未计后续制造。";
+            }
+            catch(Exception ex){note.Text=ex.Message;}
+        }
+        product.SelectionChanged+=(_,_)=>Refresh();
+        foreach(var box in new[]{runs,skill,extra})box.TextChanged+=(_,_)=>Refresh();
+        Refresh();
+        return win;
+    }
+}

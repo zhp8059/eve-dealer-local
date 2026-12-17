@@ -415,6 +415,20 @@ public partial class Shell
         inputs.Children.Add(compare);
         var research=new Button{Content="研究工时与费用",Padding=new Thickness(8),Margin=new Thickness(4)};
         inputs.Children.Add(research);
+        var invent=new Button{Content="发明对比",Padding=new Thickness(8)};
+        inputs.Children.Add(invent);
+        invent.Click+=async (_,_)=>{
+            if(!int.TryParse(id.Text,out int type)||type<=0){result.Text="请输入来源蓝图类型 ID。";return;}
+            int current=revision;
+            invent.IsEnabled=false;
+            try
+            {
+                var data=await Task.Run(()=>Invention.Read(file,type));
+                if(win.IsVisible && current==revision)InventionWindow(win,data).ShowDialog();
+            }
+            catch(Exception ex){if(current==revision)result.Text=ex.Message;}
+            finally{invent.IsEnabled=true;}
+        };
         var library=new ComboBox{Width=250,Margin=new Thickness(4),VerticalAlignment=VerticalAlignment.Center,
             IsTextSearchEnabled=true};
         if(instance==null)

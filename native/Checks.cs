@@ -132,6 +132,26 @@ internal static class Checks
                         Require(Sync.ReadStatic(target,build).Length==types.Length && Sync.ReadStatic(target,build+1).Length==0,"static version");
                         var chain=Materials.Expand(target,681,2,10,1,false,null,target+".missing");
                         Require(chain.Purchases.Any(m=>m.Id==38 && m.Needed==155) && chain.Cost==null,"real chain missing prices");
+                        var trial=new Invention([new("产物",4,.5m)],[new(1,"材料",2,2,50)],new(){[34201]=10},"测试");
+                        var quotes=trial.Compare(trial.Products.Single(),5,20,1);
+                        Require(quotes.Count==9 && quotes[0].Whole==480 && quotes[0].Allocated==300 &&
+                            quotes[1].Chance==.6m && quotes[1].Runs==5 && quotes[1].Attempt==130 && quotes[2].Whole==null,"decryptor costs");
+                        Require(trial.Compare(trial.Products.Single(),1,0,2)[1].Chance==1,"invention cap");
+                        using(var lookup=Data.Open(target))
+                        using(var find=lookup.CreateCommand())
+                        {
+                            find.CommandText="SELECT min(blueprint_type_id) FROM activity_products WHERE activity='invention' AND probability>0";
+                            int sourceId=Convert.ToInt32(find.ExecuteScalar());
+                            var sampleInvention=Invention.Read(target,sourceId,target+".missing");
+                            var dialog=w.InventionWindow(w,sampleInvention);
+                            dialog.ShowInTaskbar=false;
+                            dialog.Opacity=0;
+                            dialog.Show();
+                            var comparison=(System.Windows.Controls.DataGrid)((System.Windows.Controls.DockPanel)dialog.Content).Children[^1];
+                            Require(comparison.Items.Count==9 && comparison.Items.Cast<InventionQuote>().All(x=>x.Whole==null),"invention real SDE");
+                            Console.WriteLine($"invention={sourceId} products={sampleInvention.Products.Count}");
+                            dialog.Close();
+                        }
                         var study=Research.Read(target,681);
                         Require(study.Me>0 && study.Te>0 && Research.Times(105,0,10,1).Sum()==256000 &&
                             Research.Times(105,1,2,0.5m).Single()==72 && Research.Times(105,10,10,1).Length==0,"research increments");
@@ -165,6 +185,10 @@ internal static class Checks
                             {
                                 using var doc=System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllBytes(args[3]));
                                 var saved=PublicPrices.Save(prices,doc.RootElement,null,default);
+                                var priced=Invention.Read(target,683,prices);
+                                var estimates=priced.Compare(priced.Products.First(),1,0,1);
+                                Require(estimates[0].Whole>0 && estimates.Any(x=>x.Attempt>estimates[0].Attempt),"priced invention");
+                                Console.WriteLine($"priced invention options={estimates.Count(x=>x.Whole>0)}");
                                 var valued=Materials.Read(target,681,2,10,1,false,null,false,prices);
                                 Require(valued.Rows.Single(m=>m.Id==38).Value==155*saved.Values[38],"public average");
                                 Console.WriteLine($"prices={saved.Values.Count} material38={valued.Rows.Single(m=>m.Id==38).Value}");
