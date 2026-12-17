@@ -17,17 +17,19 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
     public bool Matches(string query)=>query.Length==0 || Name.Contains(query,StringComparison.OrdinalIgnoreCase)
         || Place.Contains(query,StringComparison.OrdinalIgnoreCase)||Owner.Contains(query,StringComparison.OrdinalIgnoreCase)
         || Type.ToString()==query || Id.ToString()==query;
-    public static List<Holding> Read(string file)
+    public static List<Holding> Read(string file,long? characterId=null)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
-        return Read(tx);
+        return Read(tx,characterId);
     }
 
-    internal static List<Holding> Read(SqliteTransaction tx)
+    internal static List<Holding> Read(SqliteTransaction tx,long? characterId=null)
     {
         using var cmd=tx.Connection!.CreateCommand();
         cmd.Transaction=tx;
+        if(characterId is <=0)throw new ArgumentOutOfRangeException(nameof(characterId));
+        cmd.Parameters.AddWithValue("$scope",characterId.HasValue?"char:"+characterId.Value:DBNull.Value);
         void Each(string sql,Action<SqliteDataReader> read)
         {
             cmd.CommandText=sql;
@@ -35,7 +37,7 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
             while(r.Read()) read(r);
         }
         Dictionary<string,string> owners=[];
-        Each("SELECT character_id,name,corporation_id,corporation_name FROM characters",r=>{
+        Each("SELECT character_id,name,corporation_id,corporation_name FROM characters WHERE $scope IS NULL OR $scope='char:'||character_id",r=>{
             if(!r.IsDBNull(1)) owners["char:"+r.GetInt64(0)]=r.GetString(1);
             if(!r.IsDBNull(2)&&!r.IsDBNull(3)) owners["corp:"+r.GetInt64(2)]="军团 · "+r.GetString(3);
         });
@@ -51,12 +53,13 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
         Dictionary<(string,long),string> jobs=[];
         Each("""
             SELECT scope,blueprint_id,coalesce(activity,'')||' · '||status FROM industry_jobs
-            WHERE blueprint_id IS NOT NULL AND status IN ('active','paused','ready')
+            WHERE $scope IS NULL AND blueprint_id IS NOT NULL AND status IN ('active','paused','ready')
             """,r=>jobs[(r.GetString(0),r.GetInt64(1))]=r.GetString(2));
         Dictionary<(string,long),(long Parent,string Label)> containers=[];
         Each("""
             SELECT scope,item_id,coalesce(location_id,0),coalesce(t.name,t.name_en,'容器')||' #'||item_id||' · '||coalesce(location_flag,'—')
             FROM assets a LEFT JOIN types t ON a.type_id=t.type_id
+            WHERE $scope IS NULL OR a.scope=$scope
             """,r=>containers[(r.GetString(0),r.GetInt64(1))]=(r.GetInt64(2),r.GetString(3)));
         string Location(string scope,long id,string flag,out long site)
         {
@@ -78,8 +81,8 @@ internal record Holding(string Scope,long Id,int Type,string Name,string Owner,s
         Each("""
             SELECT scope,item_id,h.type_id,coalesce(t.name,t.name_en,cast(h.type_id AS TEXT)),quantity,me,te,runs,
             coalesce(location_id,0),coalesce(location_flag,''),coalesce(fetched_at,0),bp FROM
-            (SELECT scope,item_id,type_id,quantity,material_efficiency me,time_efficiency te,runs,location_id,location_flag,fetched_at,1 bp FROM blueprints
-            UNION ALL SELECT scope,item_id,type_id,quantity,NULL,NULL,NULL,location_id,location_flag,fetched_at,0 FROM assets) h
+            (SELECT scope,item_id,type_id,quantity,material_efficiency me,time_efficiency te,runs,location_id,location_flag,fetched_at,1 bp FROM blueprints WHERE $scope IS NULL
+            UNION ALL SELECT scope,item_id,type_id,quantity,NULL,NULL,NULL,location_id,location_flag,fetched_at,0 FROM assets WHERE $scope IS NULL OR scope=$scope) h
             LEFT JOIN types t ON t.type_id=h.type_id
             """,r=>{
             string scope=r.GetString(0);
@@ -113,8 +116,10 @@ public partial class Shell
         finally{HoldingsButton.IsEnabled=true;}
     }
 
-    internal Window HoldingsWindow(List<Holding> rows,string? file=null)
+    internal Window HoldingsWindow(List<Holding> rows,string? file=null,Character? personal=null)
     {
+        if(personal!=null && rows.Any(h=>h.Scope!="char:"+personal.Id || h.Kind!="资产"))
+            throw new System.IO.InvalidDataException("个人资产归属不一致");
         var panel=new DockPanel{Margin=new Thickness(18)};
         var win=new Window{Owner=this,Title="蓝图库与库存  ·  本地只读快照",Content=panel,
             Width=Math.Min(1320,SystemParameters.WorkArea.Width),Height=Math.Min(750,SystemParameters.WorkArea.Height),
@@ -159,6 +164,12 @@ public partial class Shell
         };
         var schedule=new Button{Content="排程所选蓝图",Padding=new Thickness(8),Margin=new Thickness(6,0,0,0)};
         filters.Children.Add(schedule);
+        if(personal!=null)
+        {
+            win.Title=$"{personal.Name} · {personal.Id} · 个人资产只读快照";
+            kind.SelectedIndex=4;
+            kind.Visibility=owners.Visibility=calculate.Visibility=schedule.Visibility=Visibility.Collapsed;
+        }
         schedule.Click+=(_,_)=>{
             if(file==null)return;
             var chosen=grid.SelectedItems.Cast<Holding>().ToList();

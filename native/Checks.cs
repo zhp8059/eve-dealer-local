@@ -515,6 +515,15 @@ internal static class Checks
                             finance.Orders.Single(o=>!o.Buy).Amount==40,"personal outstanding orders");
                         Require(Finance.Change(finance.History,2).Contains("资产变化 20"),"complete dates");
                         holdings=Holding.Read(file);
+                        var ownAssets=Holding.Read(file,1);
+                        var secondAssets=Holding.Read(file,2);
+                        Require(ownAssets.Count==2 && ownAssets.All(x=>x.Scope=="char:1" && x.Kind=="资产") &&
+                            ownAssets.Single(x=>x.Id==10).Site==6 && secondAssets.Single() is {Scope:"char:2",Id:10,Site:77} &&
+                            Holding.Read(file,999).Count==0,"personal asset scope and container isolation");
+                        var personalView=w.HoldingsWindow(secondAssets,personal:new Character(2,"B", "",1,0,null));
+                        var personalGrid=((Controls.DockPanel)personalView.Content).Children.OfType<Controls.DataGrid>().Single();
+                        Require(personalGrid.Items.Count==1 && personalGrid.Items[0] is Holding {Scope:"char:2"},"personal asset view");
+                        personalView.Close();
                         var original=holdings.Single(h=>h.Kind=="原图 BPO");
                         Require(original.Remaining=="无限" && original.Job.Contains("制造") &&
                             original.Place=="吉他 / 四号站 / 容器 #11 · 外 / 容器 #10 · 内 / 库","nested BPO");

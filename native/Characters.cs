@@ -159,6 +159,23 @@ public partial class Shell
                 table.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(key),Width=width});
             DockPanel.SetDock(table,Dock.Top);
             panel.Children.Add(table);
+            var assets=new Button{Content="查看所选角色的个人资产",Padding=new Thickness(6),IsEnabled=rows.Count>0};
+            DockPanel.SetDock(assets,Dock.Top);
+            panel.Children.Add(assets);
+            assets.Click+=async (_,_)=>{
+                if(table.SelectedItem is not Character selected)return;
+                assets.IsEnabled=false;
+                try
+                {
+                    var inventory=await Task.Run(()=>Holding.Read(file,selected.Id));
+                    if(!win.IsVisible || (table.SelectedItem as Character)?.Id!=selected.Id)return;
+                    var snapshot=HoldingsWindow(inventory,personal:selected);
+                    snapshot.Owner=win;
+                    snapshot.ShowDialog();
+                }
+                catch(Exception ex){if(win.IsVisible)note.Text="无法读取个人资产 · "+ex.Message;}
+                finally{assets.IsEnabled=true;}
+            };
             var compare=new Button{Content="查看与对比技能",Padding=new Thickness(6),IsEnabled=rows.Count>0};
             DockPanel.SetDock(compare,Dock.Top);
             panel.Children.Add(compare);
