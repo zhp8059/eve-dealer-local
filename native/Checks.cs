@@ -328,6 +328,8 @@ internal static class Checks
                             db.Open();
                             using var cmd=db.CreateCommand();
                             cmd.CommandText="""
+                                INSERT INTO blueprint_activities VALUES(10,'manufacturing',100),(12,'manufacturing',100);
+                                INSERT INTO blueprints VALUES('char:2',81,10,-1,0,0,-1,6,'库',0),('char:2',82,12,-1,0,0,-1,6,'库',0);
                                 INSERT INTO assets VALUES('char:2',91,4,4,77,'仓',0),('char:2',92,5,2,77,'仓',0);
                                 INSERT INTO blueprints VALUES('corp:1',50,2,-1,0,0,-1,6,'库',0),
                                     ('char:2',51,2,-1,0,0,-1,6,'库',0);
@@ -357,6 +359,14 @@ internal static class Checks
                         try{Schedule.Build(file,[new(available,5,1),new(available,3,1)]);}
                         catch(InvalidOperationException ex){excess=ex.Message.Contains("流程不足");}
                         Require(excess,"cumulative runs");
+                        var supplier=available with {Id=81,Type=10};
+                        var linked=Schedule.Build(file,[new(available,1,1),new(corp,1,1),new(supplier,1,1)],true);
+                        Require(linked.Single(x=>x.Id==30).Parents=="81" && linked.Single(x=>x.Id==50).Parents=="" &&
+                            linked.Single(x=>x.Id==30).Start>=linked.Single(x=>x.Id==81).Finish,"dependency order and isolation");
+                        bool circular=false;
+                        try{Schedule.Build(file,[new(available with {Id=82,Type=12},1,1)],true);}
+                        catch(InvalidOperationException ex){circular=ex.Message.Contains("循环");}
+                        Require(circular,"schedule cycle");
                         var repeated=Schedule.Build(file,[new(corp,1,1),new(corp,1,1)]);
                         Require(repeated[1].Start>=repeated[0].Finish,"blueprint overlap");
                         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();

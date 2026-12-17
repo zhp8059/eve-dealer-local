@@ -9,6 +9,7 @@ namespace Dealer;
 internal record Work(Holding Blueprint,int Runs,decimal Facility);
 internal record Planned(string Pilot,int Slot,string Name,long Id,int Runs,TimeSpan Start,TimeSpan Finish)
 {
+    public string Parents {get;init;}="";
     public TimeSpan Duration=>Finish-Start;
 }
 
@@ -36,7 +37,7 @@ internal static class Schedule
         return result;
     }
 
-    internal static List<Planned> Build(string file,IEnumerable<Work> orders)
+    internal static List<Planned> Build(string file,IEnumerable<Work> orders,bool dependencies=false)
     {
         using var db=Data.Open(file);
         using var tx=db.BeginTransaction(deferred:true);
@@ -61,69 +62,111 @@ internal static class Schedule
 
         Dictionary<(string,long),(long Used,long Free)> instances=[];
         List<Planned> plan=[];
-        foreach(var order in orders)
+        var jobs=orders.ToList();
+        var parents=jobs.Select(_=>new HashSet<int>()).ToArray();
+        if(dependencies)
         {
-            var (bp,runs,factor)=order;
-            string label=$"{bp.Name} #{bp.Id}";
-            if(runs<=0 || factor is <=0 or >10)throw new ArgumentException("流程须为正整数，设施时间倍率须大于零且不超过 10。");
-            var key=(bp.Scope,bp.Id);
-            var (used,ready)=instances.GetValueOrDefault(key);
-            cmd.Parameters.Clear();
-            cmd.Parameters.AddWithValue("$scope",bp.Scope);
-            cmd.Parameters.AddWithValue("$id",bp.Id);
-            cmd.Parameters.AddWithValue("$type",bp.Type);
-            cmd.CommandText="""
-                SELECT b.quantity,b.runs,b.time_efficiency,a.time,
-                EXISTS(SELECT 1 FROM industry_jobs j WHERE j.scope=b.scope AND j.blueprint_id=b.item_id
-                       AND j.status IN ('active','ready','paused'))
-                FROM blueprints b JOIN blueprint_activities a ON a.blueprint_type_id=b.type_id AND a.activity='manufacturing'
-                WHERE b.scope=$scope AND b.item_id=$id AND b.type_id=$type
-                """;
-            decimal seconds;
-            using(var r=cmd.ExecuteReader())
+            var producers=new Dictionary<(string,int),List<int>>();
+            var materials=jobs.Select(_=>new List<int>()).ToArray();
+            for(int i=0;i<jobs.Count;i++)
             {
-                if(!r.Read())throw new InvalidOperationException(label+" 蓝图已变更或没有制造配方");
-                if(r.GetBoolean(4))throw new InvalidOperationException(label+" 有未交付项目");
-                long qty=r.IsDBNull(0)?0:r.GetInt64(0);
-                long left=r.IsDBNull(1)?-1:r.GetInt64(1);
-                if(qty==-2||left>=0)
+                var bp=jobs[i].Blueprint;
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("$type",bp.Type);
+                cmd.CommandText="""
+                    SELECT product_type_id,1 FROM activity_products WHERE blueprint_type_id=$type
+                        AND activity='manufacturing' AND coalesce(probability,1)=1 AND quantity>0
+                    UNION ALL SELECT material_type_id,0 FROM activity_materials WHERE blueprint_type_id=$type
+                        AND activity='manufacturing'
+                    """;
+                using var r=cmd.ExecuteReader();
+                while(r.Read())
                 {
-                    if(used+runs>left)throw new InvalidOperationException(label+" 拷贝流程不足或未知");
+                    int id=r.GetInt32(0);
+                    if(!r.GetBoolean(1)){materials[i].Add(id);continue;}
+                    if(!producers.TryGetValue((bp.Scope,id),out var list))producers[(bp.Scope,id)]=list=[];
+                    list.Add(i);
                 }
-                else if(qty!=-1&&qty<=0)throw new InvalidOperationException(label+" 蓝图类型未知");
-                if(r.IsDBNull(2)||r.GetInt32(2) is <0 or >20||r.IsDBNull(3)||r.GetInt64(3)<=0)
-                    throw new InvalidOperationException(label+" 缺少有效 TE 或工时");
-                seconds=(decimal)r.GetInt64(3)*runs*(1-r.GetInt32(2)/100m)*factor;
             }
-            cmd.CommandText="SELECT skill_type_id,level FROM activity_skills WHERE blueprint_type_id=$type AND activity='manufacturing'";
-            List<(int Id,int Level)> requirements=[];
-            using(var r=cmd.ExecuteReader())
-                while(r.Read())requirements.Add((r.GetInt32(0),r.GetInt32(1)));
-            Pilot? chosen=null;
-            long start=0,end=long.MaxValue;
-            int slot=0;
-            List<string> reasons=[];
-            foreach(var pilot in pilots)
+            for(int i=0;i<jobs.Count;i++)
+                foreach(int id in materials[i])
+                    if(producers.TryGetValue((jobs[i].Blueprint.Scope,id),out var list))parents[i].UnionWith(list);
+        }
+        var completed=new Dictionary<int,long>();
+        var pending=Enumerable.Range(0,jobs.Count).ToList();
+        while(pending.Count>0)
+        {
+            var available=pending.Where(i=>parents[i].All(completed.ContainsKey)).ToArray();
+            if(available.Length==0)throw new InvalidOperationException("制造配方依赖循环，请检查所选蓝图。");
+            pending.RemoveAll(i=>parents[i].All(completed.ContainsKey));
+            foreach(int index in available)
             {
-                if(bp.Scope!=$"char:{pilot.Id}" && !(pilot.Corp>0&&bp.Scope==$"corp:{pilot.Corp}"))continue;
-                var skills=pilot.Skills;
-                var missing=requirements.Where(s=>skills.GetValueOrDefault(s.Id)<s.Level).Select(s=>$"{s.Id} 需 {s.Level} 级").ToArray();
-                if(missing.Length>0){reasons.Add(pilot.Name+" 技能不足或未同步 "+string.Join("、",missing));continue;}
-                if(pilot.Free.Length==0){reasons.Add(pilot.Name+" 无空闲制造槽");continue;}
-                long free=pilot.Free.Min();
-                long from=Math.Max(free,ready);
-                decimal duration=seconds*(1-.04m*skills.GetValueOrDefault(3380))*(1-.03m*skills.GetValueOrDefault(3388));
-                long finish=checked(from+Math.Max(1,(long)decimal.Round(duration)));
-                if(finish>=end)continue;
-                chosen=pilot;
-                slot=Array.IndexOf(pilot.Free,free);
-                start=from;
-                end=finish;
+                var order=jobs[index];
+                var (bp,runs,factor)=order;
+                string label=$"{bp.Name} #{bp.Id}";
+                if(runs<=0 || factor is <=0 or >10)throw new ArgumentException("流程须为正整数，设施时间倍率须大于零且不超过 10。");
+                var key=(bp.Scope,bp.Id);
+                var (used,ready)=instances.GetValueOrDefault(key);
+                cmd.Parameters.Clear();
+                foreach(int parent in parents[index])ready=Math.Max(ready,completed[parent]);
+                cmd.Parameters.AddWithValue("$scope",bp.Scope);
+                cmd.Parameters.AddWithValue("$id",bp.Id);
+                cmd.Parameters.AddWithValue("$type",bp.Type);
+                cmd.CommandText="""
+                    SELECT b.quantity,b.runs,b.time_efficiency,a.time,
+                    EXISTS(SELECT 1 FROM industry_jobs j WHERE j.scope=b.scope AND j.blueprint_id=b.item_id
+                           AND j.status IN ('active','ready','paused'))
+                    FROM blueprints b JOIN blueprint_activities a ON a.blueprint_type_id=b.type_id AND a.activity='manufacturing'
+                    WHERE b.scope=$scope AND b.item_id=$id AND b.type_id=$type
+                    """;
+                decimal seconds;
+                using(var r=cmd.ExecuteReader())
+                {
+                    if(!r.Read())throw new InvalidOperationException(label+" 蓝图已变更或没有制造配方");
+                    if(r.GetBoolean(4))throw new InvalidOperationException(label+" 有未交付项目");
+                    long qty=r.IsDBNull(0)?0:r.GetInt64(0);
+                    long left=r.IsDBNull(1)?-1:r.GetInt64(1);
+                    if(qty==-2||left>=0)
+                    {
+                        if(used+runs>left)throw new InvalidOperationException(label+" 拷贝流程不足或未知");
+                    }
+                    else if(qty!=-1&&qty<=0)throw new InvalidOperationException(label+" 蓝图类型未知");
+                    if(r.IsDBNull(2)||r.GetInt32(2) is <0 or >20||r.IsDBNull(3)||r.GetInt64(3)<=0)
+                        throw new InvalidOperationException(label+" 缺少有效 TE 或工时");
+                    seconds=(decimal)r.GetInt64(3)*runs*(1-r.GetInt32(2)/100m)*factor;
+                }
+                cmd.CommandText="SELECT skill_type_id,level FROM activity_skills WHERE blueprint_type_id=$type AND activity='manufacturing'";
+                List<(int Id,int Level)> requirements=[];
+                using(var r=cmd.ExecuteReader())
+                    while(r.Read())requirements.Add((r.GetInt32(0),r.GetInt32(1)));
+                Pilot? chosen=null;
+                long start=0,end=long.MaxValue;
+                int slot=0;
+                List<string> reasons=[];
+                foreach(var pilot in pilots)
+                {
+                    if(bp.Scope!=$"char:{pilot.Id}" && !(pilot.Corp>0&&bp.Scope==$"corp:{pilot.Corp}"))continue;
+                    var skills=pilot.Skills;
+                    var missing=requirements.Where(s=>skills.GetValueOrDefault(s.Id)<s.Level).Select(s=>$"{s.Id} 需 {s.Level} 级").ToArray();
+                    if(missing.Length>0){reasons.Add(pilot.Name+" 技能不足或未同步 "+string.Join("、",missing));continue;}
+                    if(pilot.Free.Length==0){reasons.Add(pilot.Name+" 无空闲制造槽");continue;}
+                    long free=pilot.Free.Min();
+                    long from=Math.Max(free,ready);
+                    decimal duration=seconds*(1-.04m*skills.GetValueOrDefault(3380))*(1-.03m*skills.GetValueOrDefault(3388));
+                    long finish=checked(from+Math.Max(1,(long)decimal.Round(duration)));
+                    if(finish>=end)continue;
+                    chosen=pilot;
+                    slot=Array.IndexOf(pilot.Free,free);
+                    start=from;
+                    end=finish;
+                }
+                if(chosen==null)throw new InvalidOperationException(label+" · "+(reasons.Count==0?"未找到所属角色或军团成员":string.Join(" / ",reasons)));
+                chosen.Free[slot]=end;
+                instances[key]=(used+runs,end);
+                plan.Add(new($"{chosen.Name} #{chosen.Id}",slot+1,bp.Name,bp.Id,runs,TimeSpan.FromSeconds(start),TimeSpan.FromSeconds(end))
+                    {Parents=string.Join("、",parents[index].Select(i=>jobs[i].Blueprint.Id))});
+                completed[index]=end;
             }
-            if(chosen==null)throw new InvalidOperationException(label+" · "+(reasons.Count==0?"未找到所属角色或军团成员":string.Join(" / ",reasons)));
-            chosen.Free[slot]=end;
-            instances[key]=(used+runs,end);
-            plan.Add(new($"{chosen.Name} #{chosen.Id}",slot+1,bp.Name,bp.Id,runs,TimeSpan.FromSeconds(start),TimeSpan.FromSeconds(end)));
         }
         return plan;
     }
@@ -145,6 +188,8 @@ public partial class Shell
         DockPanel.SetDock(actions,Dock.Top);
         panel.Children.Add(actions);
         actions.Children.Add(button);
+        var linked=new CheckBox{Content="按同所属方制造依赖排程",Foreground=Foreground,Margin=new Thickness(6),VerticalAlignment=VerticalAlignment.Center};
+        actions.Children.Add(linked);
         actions.Children.Add(new TextBlock{Text="  设施材料倍率 ",VerticalAlignment=VerticalAlignment.Center});
         var factor=new TextBox{Text="1",Width=70,Padding=new Thickness(5),VerticalAlignment=VerticalAlignment.Center};
         actions.Children.Add(factor);
@@ -176,7 +221,7 @@ public partial class Shell
         win.SizeChanged+=(_,_)=>input.Height=Math.Max(70,win.ActualHeight*.32);
         input.ItemsSource=selected.Select(h=>new ScheduleInput(h)).ToList();
         var output=GridOf(("角色","Pilot",180),("槽","Slot",55),("蓝图","Name",175),("实例","Id",150),
-            ("流程","Runs",70),("开始","Start",115),("完成","Finish",115),("工时","Duration",115));
+            ("流程","Runs",70),("开始","Start",115),("完成","Finish",115),("工时","Duration",115),("前置实例","Parents",180));
         var cart=GridOf(("材料","Name",215),("类型 ID","Id",90),("总需求","Needed",115),("抵扣","Stock",110),
             ("需采购","Buy",115),("缓存均价","Reference",130),("采购金额 ISK","Purchase",170));
         foreach(var column in cart.Columns.OfType<DataGridTextColumn>().Skip(5))
@@ -194,6 +239,7 @@ public partial class Shell
         }
         input.BeginningEdit+=(_,_)=>Clear();
         input.Sorting+=(_,_)=>Clear();
+        linked.Click+=(_,_)=>Clear();
         inventory.Click+=(_,_)=>Clear();
         factor.TextChanged+=(_,_)=>Clear();
         copy.Click+=(_,_)=>CopyShopping(cart,status);
@@ -225,9 +271,10 @@ public partial class Shell
                         (total is decimal amount?$"{amount:N2} ISK":"缺价，金额不完整")+" · 不含运费和安装费，未检查角色技能";
                     return;
                 }
-                var plan=await Task.Run(()=>Schedule.Build(file,jobs));
+                bool dependencies=linked.IsChecked==true;
+                var plan=await Task.Run(()=>Schedule.Build(file,jobs,dependencies));
                 output.ItemsSource=plan;
-                status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考";
+                status.Text=$"{plan.Count} 项 · 预计总历时 {plan.Max(x=>x.Finish)} · 结果仅供参考"+(dependencies?" · 等待全部匹配前置工单，未核对产量与物流":"");
             }
             catch(Exception ex){status.Text=ex.Message;}
             finally{actions.IsEnabled=input.IsEnabled=true;}
