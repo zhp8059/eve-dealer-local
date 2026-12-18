@@ -268,3 +268,9 @@ SDK 10.0.405，Windows x64。构建时用 `-m:1 -p:UseSharedCompilation=false` �
 2. `../read069-fixed` 只读一次压缩数据，关闭数据库，预先解压一份，交替重复解析两份内存输入，各 60 次。每次成功都与初始 54,142 项逐项比较，每次尝试后核对两份输入的 SHA256。压缩流 56/60，第 26、28、39、47 次失败。直接读字节 57/60，第 7、24、40 次失败。七次均为 JsonException，输入摘要均未变化，进程退出 2。诊断 EXE SHA256 为 `9A2DAB01398C3C158C2FAB9002DAC46B3F2C956AAD085A89C7CB1D83948574E5`。
 
 压缩数据 SHA256 为 `1FFBB5421DAEE77CD28650A3261794867DD1A69199C1175BB2804E1806E60CA9`，解压数据为 `92A03C19B8A0FD40F81A61CFB81155D00768CEA8CDA536DE7649BA0DB4482033`。循环中不访问 SQLite、不重复解压也能遇到解析异常。尚不能确定故障原因，不能据此解释全部写入异常。下一步在另一台 Windows 上复核同一 EXE、样本与内存对照。真实授权、手动换角、服务端撤销、高 DPI 与长时负载仍待验证。
+
+### 0.9.69 归档与复建
+
+应用提交 `14464e6`。源码 ZIP 的 44 个文件与应用提交逐项匹配。第一次离线还原成功，Debug 编译时 Roslyn 进程出现 Internal CLR error 0x80131506，栈顶为 System.ValueType.GetHashCodeStrategy。在新目录用相同参数第二次复建，离线还原、Debug 与 Release 均通过，复建 EXE 基础自检退出 0、末行 PASS。复建 EXE SHA256 为 4B5E1F4CD7017F753CB37350632B6A19EE0D69568FB914C16DD60852D4AF3CFD。这次复建只验证源码可构建性，包内保留原十轮受测 EXE。
+
+本地包 `../../outputs/EVE-Dealer-CSharp-0.9.69-local.zip` 的外层 9 项、8 个 SHA256、内层 44 个文件和受测 EXE 均已核对。外层 SHA256 为 `7724180BD19A4EB2D8633F92C1D6AF700E8C812835D0BE42E33321A10EBBE178`，记录在 `../final069/package.sha256`。0.9.68 和 0.9.53 原包均保留。
