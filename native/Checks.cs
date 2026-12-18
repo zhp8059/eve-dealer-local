@@ -133,6 +133,29 @@ internal static class Checks
                     .RaiseEvent(new RoutedEventArgs(Controls.Button.ClickEvent));
                 Require(sampleLogins.Count==1 && sampleLogins.ContainsKey(42),"forget only selected identity");
                 loginView.Close();
+                var assetDb=System.IO.Path.GetTempFileName();
+                try
+                {
+                    var snapshotA=new PersonalAssets(1,"A",100,[new(11,34,1,77,"仓"),new(12,999,3,11,"内")]);
+                    var snapshotB=new PersonalAssets(2,"B",101,[new(11,34,4,88,"仓")]);
+                    snapshotA.Save(assetDb);
+                    snapshotB.Save(assetDb);
+                    bool staleRejected=false;
+                    try{(snapshotA with {fetched_at=99,assets=[]}).Save(assetDb);}
+                    catch(System.IO.InvalidDataException){staleRejected=true;}
+                    var savedAssets=PersonalAssets.Read(assetDb);
+                    Require(staleRejected && savedAssets.Count==2 && savedAssets[0].Rows([item]).Single() is {Scope:"char:2",Site:88} &&
+                        savedAssets[1].Rows([item])[1] is {Scope:"char:1",Site:77,Qty:3},"independent inventory");
+                    bool badAssets=false;
+                    using var repeated=new System.IO.MemoryStream(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                        snapshotA with {assets=[snapshotA.assets[0],snapshotA.assets[0]]}));
+                    try{PersonalAssets.Parse(repeated);}catch(System.IO.InvalidDataException){badAssets=true;}
+                    Require(badAssets,"duplicate asset");
+                    (snapshotA with {fetched_at=102,assets=[]}).Save(assetDb);
+                    var replaced=PersonalAssets.Read(assetDb);
+                    Require(replaced[0].assets.Length==0 && replaced[1].assets.Length==1,"replace one snapshot");
+                }
+                finally{System.IO.File.Delete(assetDb); }
                 Chain? sampleChain=null;
                 if(args.Length>2)
                 {
