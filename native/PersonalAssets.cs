@@ -1,4 +1,7 @@
+global using PersonalAssets=Dealer.PersonalSnapshot<Dealer.AssetRow>;
+global using PersonalBlueprints=Dealer.PersonalSnapshot<Dealer.BlueprintRow>;
 using System.IO;
+using System.Text.Json.Serialization;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
@@ -9,25 +12,33 @@ using Microsoft.Win32;
 namespace Dealer;
 
 internal record AssetRow(long item_id,int type_id,long quantity,long location_id,string location_flag);
-internal record PersonalAssets(long character_id,string name,long fetched_at,AssetRow[] assets)
-{
-    internal const string Scope="esi-assets.read_assets.v1";
+internal sealed record BlueprintRow(long item_id,int type_id,long quantity,long location_id,string location_flag,
+    [property:JsonRequired] int material_efficiency,[property:JsonRequired] int time_efficiency,[property:JsonRequired] int runs)
+    :AssetRow(item_id,type_id,quantity,location_id,location_flag);
 
-    internal static async Task<PersonalAssets> Download(LoginIdentity who,string token,long? expected,HttpClient http,
+internal record PersonalSnapshot<T>(long character_id,string name,long fetched_at,T[] assets) where T:AssetRow
+{
+    internal static bool Blueprints=>typeof(T)==typeof(BlueprintRow);
+    internal static string Scope=>Blueprints?"esi-characters.read_blueprints.v1":"esi-assets.read_assets.v1";
+    internal static string Label=>Blueprints?"蓝图":"资产";
+    static string Resource=>Blueprints?"blueprints":"assets";
+    static string Table=>"personal_"+Resource;
+
+    internal static async Task<PersonalSnapshot<T>> Download(LoginIdentity who,string token,long? expected,HttpClient http,
         Action<string> report,CancellationToken cancel)
     {
         if(who.Id<=0 || (expected!=null && who.Id!=expected))throw new InvalidDataException("授权角色与所选角色不符。");
-        if(!who.Scopes.Contains(Scope))throw new InvalidDataException("未返回个人资产读取权限。");
+        if(!who.Scopes.Contains(Scope))throw new InvalidDataException($"未返回个人{Label}读取权限。");
         var started=DateTimeOffset.UtcNow;
         DateTimeOffset? modified=null,expires=null;
-        List<AssetRow> rows=[];
+        List<T> rows=[];
         int pages=1;
         for(int page=1;page<=pages;page++)
         {
             cancel.ThrowIfCancellationRequested();
             if(who.Expiry<=DateTime.UtcNow)throw new InvalidDataException("授权已到期，请重新登录。");
             report($"已验证 {who} · 正在下载第 {page} 页"+(page==1?"":$" / {pages}"));
-            using var request=new HttpRequestMessage(HttpMethod.Get,$"https://esi.evetech.net/characters/{who.Id}/assets?page={page}");
+            using var request=new HttpRequestMessage(HttpMethod.Get,$"https://esi.evetech.net/characters/{who.Id}/{Resource}?page={page}");
             Sync.Identify(request);
             request.Headers.Authorization=new("Bearer",token);
             using var response=await http.SendAsync(request,cancel).ConfigureAwait(false);
@@ -36,12 +47,12 @@ internal record PersonalAssets(long character_id,string name,long fetched_at,Ass
             {
                 var retry=response.Headers.RetryAfter;
                 var delay=retry?.Delta ?? (retry?.Date-DateTimeOffset.UtcNow);
-                throw new InvalidDataException(delay>TimeSpan.Zero?$"资产请求受限，请在 {Math.Ceiling(delay.Value.TotalSeconds)} 秒后重试。":"资产请求受限，请稍后重试。");
+                throw new InvalidDataException(delay>TimeSpan.Zero?$"{Label}请求受限，请在 {Math.Ceiling(delay.Value.TotalSeconds)} 秒后重试。":$"{Label}请求受限，请稍后重试。");
             }
             if((int)response.StatusCode!=200)throw new InvalidDataException($"第 {page} 页请求失败（HTTP {(int)response.StatusCode}），本批已放弃。");
             if(!response.Headers.TryGetValues("X-Pages",out var counts) || counts.ToArray() is not [var raw] ||
                !int.TryParse(raw,out int total) || total<1 || (page>1 && total!=pages))
-                throw new InvalidDataException("资产页数缺失或变化，请重新同步。");
+                throw new InvalidDataException($"{Label}页数缺失或变化，请重新同步。");
             pages=total;
             var headers=response.Content.Headers;
             if(page==1)
@@ -52,45 +63,58 @@ internal record PersonalAssets(long character_id,string name,long fetched_at,Ass
             if(pages>1 && (modified!=headers.LastModified || expires<=DateTimeOffset.UtcNow ||
                 (modified==null && (expires==null || expires!=headers.Expires))))
                 throw new InvalidDataException("分页缓存已变化或无法确认批次，请稍后重新同步。");
-            var part=JsonSerializer.Deserialize<AssetRow[]>(await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false));
-            if(part==null || (pages>1 && part.Length==0))throw new InvalidDataException("资产分页不完整。");
+            var part=JsonSerializer.Deserialize<T[]>(await response.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false));
+            if(part==null || (pages>1 && part.Length==0))throw new InvalidDataException($"{Label}分页不完整。");
             rows.AddRange(part);
         }
         cancel.ThrowIfCancellationRequested();
         var data=Validate(new(who.Id,who.Name,(modified??started).ToUnixTimeSeconds(),rows.ToArray()));
-        data.Rows([]);
+        if(!Blueprints)data.Rows([]);
         return data;
     }
 
-    internal static PersonalAssets Parse(Stream stream)=>Validate(JsonSerializer.Deserialize<PersonalAssets>(stream));
+    internal static PersonalSnapshot<T> Parse(Stream stream)=>Validate(JsonSerializer.Deserialize<PersonalSnapshot<T>>(stream));
 
-    static PersonalAssets Validate(PersonalAssets? data)
+    static PersonalSnapshot<T> Validate(PersonalSnapshot<T>? data)
     {
         if(data==null || data.character_id<=0 || string.IsNullOrWhiteSpace(data.name) ||
            data.fetched_at<=0 || data.fetched_at>DateTimeOffset.UtcNow.ToUnixTimeSeconds() || data.assets==null)
-            throw new InvalidDataException("角色、采集时间或资产列表无效。");
+            throw new InvalidDataException($"角色、采集时间或{Label}列表无效。");
         HashSet<long> seen=[];
         foreach(var row in data.assets)
-            if(row==null || row.item_id<=0 || row.type_id<=0 || row.quantity<=0 || row.location_id<=0 ||
+        {
+            if(row==null || row.item_id<=0 || row.type_id<=0 || row.location_id<=0 ||
                string.IsNullOrWhiteSpace(row.location_flag) || !seen.Add(row.item_id))
-                throw new InvalidDataException("资产字段无效或实例 ID 重复。");
+                throw new InvalidDataException($"{Label}字段无效或实例 ID 重复。");
+            if(row is BlueprintRow bp)
+            {
+                if(bp.quantity is 0 or < -2 || bp.material_efficiency<0 || bp.time_efficiency<0 ||
+                   bp.runs < -1 || (bp.quantity != -2 && bp.runs != -1))
+                    throw new InvalidDataException("蓝图数量、效率或剩余流程无效。");
+            }
+            else if(row.quantity<=0)throw new InvalidDataException("资产数量无效。");
+        }
         return data;
     }
 
-    internal static List<PersonalAssets> Read(string file)
+    internal static List<PersonalSnapshot<T>> Read(string file,long? pilot=null)
     {
         if(!File.Exists(file))return [];
         using var db=Data.Open(file);
-        return Read(db,null);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT 1 FROM sqlite_master WHERE type='table' AND name=$table";
+        cmd.Parameters.AddWithValue("$table",Table);
+        return cmd.ExecuteScalar()==null?[]:Read(db,null,pilot);
     }
 
-    static List<PersonalAssets> Read(SqliteConnection db,SqliteTransaction? transaction)
+    static List<PersonalSnapshot<T>> Read(SqliteConnection db,SqliteTransaction? transaction,long? pilot=null)
     {
         using var cmd=db.CreateCommand();
         cmd.Transaction=transaction;
-        cmd.CommandText="SELECT pilot,payload,stamp FROM personal_assets ORDER BY stamp DESC,pilot";
+        cmd.CommandText=$"SELECT pilot,payload,stamp FROM {Table}"+(pilot==null?" ORDER BY stamp DESC,pilot":" WHERE pilot=$pilot");
+        if(pilot.HasValue)cmd.Parameters.AddWithValue("$pilot",pilot.Value);
         using var r=cmd.ExecuteReader();
-        List<PersonalAssets> result=[];
+        List<PersonalSnapshot<T>> result=[];
         while(r.Read())
         {
             using var stream=r.GetStream(1);
@@ -102,7 +126,7 @@ internal record PersonalAssets(long character_id,string name,long fetched_at,Ass
         return result;
     }
 
-    internal List<PersonalAssets> Save(string file,CancellationToken cancel=default,DateTime? expiry=null)
+    internal List<PersonalSnapshot<T>> Save(string file,CancellationToken cancel=default,DateTime? expiry=null)
     {
         void CheckActive()
         {
@@ -115,12 +139,12 @@ internal record PersonalAssets(long character_id,string name,long fetched_at,Ass
         using var transaction=db.BeginTransaction();
         using var cmd=db.CreateCommand();
         cmd.Transaction=transaction;
-        cmd.CommandText="CREATE TABLE IF NOT EXISTS personal_assets(pilot INTEGER PRIMARY KEY,stamp INTEGER NOT NULL,payload BLOB NOT NULL)";
+        cmd.CommandText=$"CREATE TABLE IF NOT EXISTS {Table}(pilot INTEGER PRIMARY KEY,stamp INTEGER NOT NULL,payload BLOB NOT NULL)";
         cmd.ExecuteNonQuery();
-        cmd.CommandText="""
-            INSERT INTO personal_assets VALUES($pilot,$stamp,$payload)
+        cmd.CommandText=$"""
+            INSERT INTO {Table} VALUES($pilot,$stamp,$payload)
             ON CONFLICT(pilot) DO UPDATE SET stamp=excluded.stamp,payload=excluded.payload
-            WHERE excluded.stamp>personal_assets.stamp
+            WHERE excluded.stamp>{Table}.stamp
             """;
         cmd.Parameters.AddWithValue("$pilot",character_id);
         cmd.Parameters.AddWithValue("$stamp",fetched_at);
@@ -129,17 +153,19 @@ internal record PersonalAssets(long character_id,string name,long fetched_at,Ass
         var saved=Read(db,transaction);
         var check=saved.Single(x=>x.character_id==character_id);
         if(check.fetched_at!=fetched_at || check.name!=name || !check.assets.SequenceEqual(assets))
-            throw new InvalidDataException("资产回读不一致，未保存。");
+            throw new InvalidDataException($"{Label}回读不一致，未保存。");
         CheckActive();
         transaction.Commit();
         return saved;
     }
 
-    internal List<Holding> Rows(Item[] catalog)
+    internal List<Holding> Rows(Item[] catalog,PersonalAssets? inventory=null)
     {
         var names=catalog.ToDictionary(x=>x.Id,x=>x.Name);
         string Label(int id)=>names.GetValueOrDefault(id,$"类型 #{id}");
-        var index=assets.ToDictionary(x=>x.item_id);
+        if(inventory!=null && inventory.character_id!=character_id)throw new InvalidDataException("容器归属不一致。");
+        AssetRow[] containers=Blueprints?inventory?.assets??[]:assets;
+        var index=containers.ToDictionary(x=>x.item_id);
         List<Holding> rows=[];
         foreach(var row in assets)
         {
@@ -154,8 +180,11 @@ internal record PersonalAssets(long character_id,string name,long fetched_at,Ass
                 site=parent.location_id;
             }
             path.Push($"地点 #{site}");
-            rows.Add(new("char:"+character_id,row.item_id,row.type_id,Label(row.type_id),name,"资产",row.quantity,
-                null,null,null,string.Join(" / ",path),"—",fetched_at){Site=site});
+            var bp=row as BlueprintRow;
+            string kind=bp==null?"资产":bp.quantity==-2?"拷贝 BPC":"原图 BPO";
+            rows.Add(new("char:"+character_id,row.item_id,row.type_id,Label(row.type_id),name,kind,
+                row.quantity<0?1:row.quantity,bp?.material_efficiency,bp?.time_efficiency,bp?.runs>=0?bp.runs:null,
+                string.Join(" / ",path),bp==null?"—":"任务未同步",fetched_at){Site=site});
         }
         return rows;
     }
@@ -165,21 +194,27 @@ internal record PersonalAssets(long character_id,string name,long fetched_at,Ass
 
 public partial class Shell
 {
-    async void PersonalInventory(object sender,RoutedEventArgs e)
+    void PersonalInventory(object sender,RoutedEventArgs e)=>ShowPersonalInventory<AssetRow>();
+    void PersonalPrints(object sender,RoutedEventArgs e)=>ShowPersonalInventory<BlueprintRow>();
+
+    async void ShowPersonalInventory<T>() where T:AssetRow
     {
+        bool prints=PersonalSnapshot<T>.Blueprints;
+        string label=PersonalSnapshot<T>.Label;
         string file=Path.Combine(Sync.Root,"personal.db");
         var panel=new StackPanel{Margin=new Thickness(18)};
-        var win=new Window{Owner=this,Title="独立个人资产",Width=590,Height=500,
+        var win=new Window{Owner=this,Title="独立个人"+label,Width=590,Height=500,
             Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},
             Background=Background,Foreground=Foreground,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var list=new ComboBox();
         var open=new Button{Content="查看选中角色",IsEnabled=false};
         var import=new Button{Content="导入完整资产快照 JSON"};
-        var hint=new TextBlock{Text="在线同步仅申请个人资产读取权限。请填写应用 Client ID，登记下方回调。同步中换角会取消下载。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,15,0,6)};
+        if(prints)import.Visibility=Visibility.Collapsed;
+        var hint=new TextBlock{Text=$"在线同步仅申请个人{label}读取权限。请填写应用 Client ID，登记下方回调。同步中换角会取消下载。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,15,0,6)};
         var callback=new TextBox{Text=Login.Callback,IsReadOnly=true};
         var client=new TextBox{Padding=new Thickness(6),ToolTip="32 位 Client ID，无需密钥"};
         System.Windows.Automation.AutomationProperties.SetName(client,"应用 Client ID");
-        const string start="登录 EVE 并同步个人资产";
+        string start="登录 EVE 并同步个人"+label;
         var online=new Button{Content=start};
         var note=new TextBlock{Text="每个角色仅保留最新快照。个人库未加密，请自行备份。",TextWrapping=TextWrapping.Wrap};
         foreach(var control in new UIElement[]{list,open,import,hint,callback,client,online,note})panel.Children.Add(control);
@@ -187,18 +222,18 @@ public partial class Shell
         win.Closed+=(_,_)=>pending?.Cancel();
         list.SelectionChanged+=(_,_)=>{
             pending?.Cancel();
-            open.IsEnabled=pending==null && list.SelectedItem is PersonalAssets;
+            open.IsEnabled=pending==null && list.SelectedItem is PersonalSnapshot<T>;
         };
-        void Refresh(List<PersonalAssets> all,long? id=null)
+        void Refresh(List<PersonalSnapshot<T>> all,long? id=null)
         {
             list.ItemsSource=all.Cast<object>().Append("添加角色 · 使用本次登录身份").ToList();
             list.SelectedIndex=id==null?0:all.FindIndex(x=>x.character_id==id);
         }
-        async Task Confirm(PersonalAssets data,CancellationToken cancel=default,DateTime? expiry=null)
+        async Task Confirm(PersonalSnapshot<T> data,CancellationToken cancel=default,DateTime? expiry=null)
         {
             cancel.ThrowIfCancellationRequested();
             if(!win.IsVisible)return;
-            var warning=data.assets.Length==0?"空快照将清空此角色已有的所有资产记录。":"仅替换此角色较早的完整快照。";
+            var warning=data.assets.Length==0?$"空快照将清空此角色已有的所有{label}记录。":$"仅替换此角色较早的{label}快照。";
             if(MessageBox.Show(win,$"{data}\n{warning}\n个人库未加密，是否保存？","确认角色与数量",
                 MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
             {note.Text="已放弃本次快照。";return;}
@@ -217,7 +252,7 @@ public partial class Shell
             if(pending!=null){pending.Cancel();return;}
             using var timeout=pending=new(TimeSpan.FromMinutes(3));
             var selected=list.SelectedItem;
-            var expected=(selected as PersonalAssets)?.character_id;
+            var expected=(selected as PersonalSnapshot<T>)?.character_id;
             var clientId=client.Text.Trim();
             online.Content="取消同步";
             open.IsEnabled=import.IsEnabled=client.IsEnabled=false;
@@ -227,7 +262,7 @@ public partial class Shell
                 IProgress<string> progress=new Progress<string>(text=>{
                     if(pending==timeout && !timeout.IsCancellationRequested)note.Text=text;
                 });
-                var (data,expiry)=await Task.Run(()=>Login.FetchAssets(clientId,expected,progress.Report,timeout.Token));
+                var (data,expiry)=await Task.Run(()=>Login.FetchInventory<T>(clientId,expected,progress.Report,timeout.Token));
                 timeout.Token.ThrowIfCancellationRequested();
                 if(selected!=list.SelectedItem || pending!=timeout)return;
                 await Confirm(data,timeout.Token,expiry);
@@ -243,27 +278,32 @@ public partial class Shell
                 pending=null;
                 online.Content=start;
                 panel.IsEnabled=import.IsEnabled=client.IsEnabled=true;
-                open.IsEnabled=list.SelectedItem is PersonalAssets;
+                open.IsEnabled=list.SelectedItem is PersonalSnapshot<T>;
             }
         };
-        void Display(PersonalAssets data,List<Holding> rows)
+        void Display(PersonalSnapshot<T> data,List<Holding> rows)
         {
-            var view=HoldingsWindow(rows,personal:new Character(data.character_id,data.name,"",rows.Count,0,null));
+            var pilot=new Character(data.character_id,data.name,"",prints?0:rows.Count,prints?rows.Count:0,null);
+            var view=HoldingsWindow(rows,personal:pilot,blueprints:prints);
+            if(prints)view.Title=$"{data.name} · {data.character_id} · 个人蓝图只读快照";
             view.Owner=win;
             view.ShowDialog();
         }
         open.Click+=async (_,_)=>{
-            if(list.SelectedItem is not PersonalAssets data)return;
+            if(list.SelectedItem is not PersonalSnapshot<T> data)return;
             panel.IsEnabled=false;
             try
             {
-                var rows=await Task.Run(()=>data.Rows(items));
+                var rows=await Task.Run(()=>{
+                    var inventory=prints?PersonalAssets.Read(file,data.character_id).SingleOrDefault():null;
+                    return data.Rows(items,inventory);
+                });
                 if(win.IsVisible)Display(data,rows);
             }
-            catch(Exception){note.Text="无法读取该角色的资产快照。";}
+            catch(Exception){note.Text=$"无法读取该角色的{label}快照。";}
             finally{panel.IsEnabled=true;}
         };
-        import.Click+=async (_,_)=>{
+        if(!prints)import.Click+=async (_,_)=>{
             var dialog=new OpenFileDialog{Filter="资产快照|*.json"};
             if(dialog.ShowDialog(win)!=true)return;
             panel.IsEnabled=false;
@@ -271,7 +311,7 @@ public partial class Shell
             {
                 var data=await Task.Run(()=>{
                     using var input=File.OpenRead(dialog.FileName);
-                    var snapshot=PersonalAssets.Parse(input);
+                    var snapshot=PersonalSnapshot<T>.Parse(input);
                     snapshot.Rows(items);
                     return snapshot;
                 });
@@ -283,9 +323,9 @@ public partial class Shell
         };
         try
         {
-            Refresh(await Task.Run(()=>PersonalAssets.Read(file)));
+            Refresh(await Task.Run(()=>PersonalSnapshot<T>.Read(file)));
             if(IsVisible)win.ShowDialog();
         }
-        catch(Exception){MessageBox.Show(this,"独立资产库读取失败，未修改原库。");}
+        catch(Exception){MessageBox.Show(this,$"独立{label}库读取失败，未修改原库。");}
     }
 }

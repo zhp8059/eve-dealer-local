@@ -55,10 +55,10 @@ internal static class Login
     internal static Task<LoginIdentity> Authorize(string client,string[] scopes,CancellationToken cancel) =>
         Authorize(client,scopes,cancel,(identity,_)=>Task.FromResult(identity));
 
-    internal static Task<(PersonalAssets Data,DateTime Expiry)> FetchAssets(string client,long? expected,
-        Action<string> report,CancellationToken cancel) =>
-        Authorize(client,[PersonalAssets.Scope],cancel,async (identity,token)=>
-            (await PersonalAssets.Download(identity,token,expected,Http,report,cancel),identity.Expiry));
+    internal static Task<(PersonalSnapshot<T> Data,DateTime Expiry)> FetchInventory<T>(string client,long? expected,
+        Action<string> report,CancellationToken cancel) where T:AssetRow =>
+        Authorize(client,[PersonalSnapshot<T>.Scope],cancel,async (identity,token)=>
+            (await PersonalSnapshot<T>.Download(identity,token,expected,Http,report,cancel),identity.Expiry));
 
     static async Task<T> Authorize<T>(string client,string[] scopes,CancellationToken cancel,
         Func<LoginIdentity,string,Task<T>> use)
@@ -147,7 +147,7 @@ public partial class Shell
             presets.Children.Add(button);
         }
         Preset("个人库存",PersonalAssets.Scope);
-        Preset("蓝图与资产",PersonalAssets.Scope,"esi-characters.read_blueprints.v1");
+        Preset("蓝图与资产",PersonalAssets.Scope,PersonalBlueprints.Scope);
         Preset("工业任务","esi-industry.read_character_jobs.v1");
         Preset("个人交易","esi-markets.read_character_orders.v1","esi-wallet.read_character_wallet.v1");
         Preset("清空");

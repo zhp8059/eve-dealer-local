@@ -42,13 +42,13 @@ internal static class Checks
         throw new InvalidOperationException("depth cancellation");
     }
 
-    sealed class AssetPages(Func<int,HttpResponseMessage> respond):HttpMessageHandler
+    sealed class InventoryPages(Func<int,HttpResponseMessage> respond,string resource):HttpMessageHandler
     {
         int page;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
-            if(request.RequestUri?.AbsoluteUri!=$"https://esi.evetech.net/characters/1/assets?page={++page}" ||
+            if(request.RequestUri?.AbsoluteUri!=$"https://esi.evetech.net/characters/1/{resource}?page={++page}" ||
                request.Headers.Authorization?.ToString()!="Bearer simulated" ||
                request.Headers.GetValues("X-Compatibility-Date").Single()!="2026-08-18")
                 throw new InvalidOperationException("asset request");
@@ -71,7 +71,7 @@ internal static class Checks
         async Task<PersonalAssets> Fetch(Func<int,HttpResponseMessage> reply,LoginIdentity? identity=null,
             CancellationToken stop=default)
         {
-            using var client=new HttpClient(new AssetPages(reply));
+            using var client=new HttpClient(new InventoryPages(reply,"assets"));
             return await PersonalAssets.Download(identity??pilot,"simulated",1,client,_=>{},stop);
         }
         async Task Reject(Func<int,HttpResponseMessage> reply,LoginIdentity? identity=null,CancellationToken stop=default)
@@ -140,6 +140,86 @@ internal static class Checks
         if(saved.Count!=2 || saved[0].character_id!=1 || saved[0].assets.Length!=2 ||
            saved[0].Rows([])[1].Site!=77 || saved[1].character_id!=2 || saved[1].assets.Single().quantity!=4)
             throw new InvalidOperationException("asset sync isolation");
+    }
+
+    static async Task CheckBlueprintSync(string db,LoginIdentity who,Shell shell)
+    {
+        var pilot=who with {Id=1,Name="A",Scopes=["esi-characters.read_blueprints.v1"]};
+        BlueprintRow original=new(30,34,-1,11,"Hangar",10,20,-1);
+        var copy=original with {item_id=31,quantity=-2,runs=0,material_efficiency=0,time_efficiency=0};
+        var stack=original with {item_id=32,quantity=3};
+        var unknown=copy with {item_id=33,runs=-1};
+        var old=new PersonalBlueprints(1,"A",101,[original]);
+        var other=new PersonalBlueprints(2,"B",102,[copy with {item_id=30,runs=7}]);
+        var only=Path.GetTempFileName();
+        try
+        {
+            if(PersonalBlueprints.Read(db).Count!=0)throw new InvalidOperationException("assets-only db");
+            old.Save(only);
+            if(PersonalAssets.Read(only).Count!=0 || PersonalBlueprints.Read(only).Single().Rows([]).Single().Site!=11)
+                throw new InvalidOperationException("blueprint-only db");
+        }
+        finally{File.Delete(only);}
+        old.Save(db);
+        other.Save(db);
+        var before=File.ReadAllBytes(db);
+        static HttpResponseMessage Page(int count,params BlueprintRow[] data)
+        {
+            var message=new HttpResponseMessage{Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(data))};
+            message.Content.Headers.LastModified=DateTimeOffset.FromUnixTimeSeconds(300);
+            message.Headers.Add("X-Pages",count.ToString());
+            return message;
+        }
+        async Task<PersonalBlueprints> Fetch(Func<int,HttpResponseMessage> reply,LoginIdentity? identity=null)
+        {
+            using var client=new HttpClient(new InventoryPages(reply,"blueprints"));
+            return await PersonalBlueprints.Download(identity??pilot,"simulated",1,client,_=>{},default);
+        }
+        async Task Reject(Func<int,HttpResponseMessage> reply,LoginIdentity? identity=null)
+        {
+            try{(await Fetch(reply,identity)).Save(db);}
+            catch(Exception ex) when(ex is InvalidDataException or System.Text.Json.JsonException)
+            {
+                if(!File.ReadAllBytes(db).SequenceEqual(before))throw new InvalidOperationException("partial blueprint write");
+                return;
+            }
+            throw new InvalidOperationException("accepted bad blueprints");
+        }
+        await Reject(p=>p==1?Page(2,original):new(System.Net.HttpStatusCode.ServiceUnavailable));
+        await Reject(p=>Page(2,copy));
+        await Reject(p=>Page(1,original with {quantity=-3}));
+        await Reject(p=>Page(1,copy with {runs=-2}));
+        await Reject(p=>Page(1,original with {runs=0}));
+        await Reject(p=>Page(1,original with {time_efficiency=-1}));
+        await Reject(p=>new(){Headers={{"X-Pages","1"}},Content=new StringContent(
+            """[{"item_id":30,"type_id":34,"quantity":-2,"location_id":11,"location_flag":"Hangar","material_efficiency":1,"time_efficiency":2}]""")});
+        await Reject(p=>throw new InvalidOperationException("wrong permission sent"),pilot with {Scopes=[PersonalAssets.Scope]});
+        var complete=await Fetch(p=>p==1?Page(2,original,copy):Page(2,stack,unknown));
+        complete.Save(db);
+        try{old.Save(db);throw new InvalidOperationException("stale blueprints");}
+        catch(InvalidDataException){}
+        var all=PersonalBlueprints.Read(db);
+        var assets=PersonalAssets.Read(db);
+        var rows=all[0].Rows([],PersonalAssets.Read(db,1).Single());
+        if(PersonalAssets.Read(db,99).Count!=0)throw new InvalidOperationException("missing pilot locations");
+        if(all.Count!=2 || all[0].character_id!=1 || rows.Count!=4 ||
+           rows[0] is not {Kind:"原图 BPO",Me:10,Te:20,Remaining:"无限",Qty:1,Site:77,Job:"任务未同步"} ||
+           rows[1] is not {Kind:"拷贝 BPC",Me:0,Te:0,Remaining:"0",Runs:0} ||
+           rows[2] is not {Kind:"原图 BPO",Qty:3} || rows[3].Remaining!="未知" ||
+           all[1].Rows([],assets.Single(x=>x.character_id==2)).Single() is not {Scope:"char:2",Id:30,Runs:7,Site:88})
+            throw new InvalidOperationException("independent blueprint rows");
+        try{all[0].Rows([],assets.Single(x=>x.character_id==2));throw new InvalidOperationException("cross pilot locations");}
+        catch(InvalidDataException){}
+        var view=shell.HoldingsWindow(rows,personal:new Character(1,"A","",0,4,null),blueprints:true);
+        var grid=((Controls.DockPanel)view.Content).Children.OfType<Controls.DataGrid>().Single();
+        if(grid.Items.Count!=4 || grid.Items[1] is not Holding {Remaining:"0"})throw new InvalidOperationException("blueprint view");
+        view.Close();
+        var empty=await Fetch(_=>Page(1));
+        var saved=(empty with {fetched_at=301}).Save(db);
+        if(saved[0].assets.Length!=0 || saved[1].assets.Single().runs!=7 ||
+           !System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(assets).SequenceEqual(
+             System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(PersonalAssets.Read(db))))
+            throw new InvalidOperationException("blueprint clear isolation");
     }
 
     public static int Run(string[] args)
@@ -255,6 +335,8 @@ internal static class Checks
                     Require(badAssets,"duplicate asset");
                     Stage("personal-asset-pages");
                     await CheckAssetSync(assetDb,partialLogin);
+                    Stage("personal-blueprint-pages");
+                    await CheckBlueprintSync(assetDb,partialLogin,w);
                     (snapshotA with {fetched_at=201,assets=[]}).Save(assetDb);
                     var replaced=PersonalAssets.Read(assetDb);
                     Require(replaced[0].assets.Length==0 && replaced[1].assets.Length==1,"replace one snapshot");

@@ -27,7 +27,7 @@ internal record Character(long Id,string Name,string Corporation,long Assets,lon
 {
     internal static readonly (string Label,string Scope)[] Permissions=[
         ("个人资产",PersonalAssets.Scope),
-        ("个人蓝图","esi-characters.read_blueprints.v1"),
+        ("个人蓝图",PersonalBlueprints.Scope),
         ("个人工业","esi-industry.read_character_jobs.v1"),
         ("个人技能","esi-skills.read_skills.v1"),
         ("个人订单","esi-markets.read_character_orders.v1"),
