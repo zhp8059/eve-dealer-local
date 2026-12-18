@@ -30,22 +30,25 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
         Action<string> report,CancellationToken cancel)
     {
         if(who.Id<=0 || (expected!=null && who.Id!=expected))throw new InvalidDataException("授权角色与所选角色不符。");
-        if(!who.Scopes.Contains(Scope))throw new InvalidDataException($"未返回个人{Label}读取权限。");
+        if(!who.Scopes.Contains(Scope))throw new InvalidDataException($"未授予个人{Label}读取权限，请核对申请项后重新登录。");
         var started=DateTimeOffset.UtcNow;
         DateTimeOffset? modified=null,expires=null;
         List<T> rows=[];
         int pages=1;
         for(int page=1;page<=pages;page++)
         {
-            cancel.ThrowIfCancellationRequested();
-            if(who.Expiry<=DateTime.UtcNow)throw new InvalidDataException("授权已到期，请重新登录。");
+            Login.CheckActive(who.Expiry,cancel);
             report(Jobs?$"已验证 {who} · 正在下载个人工业任务":$"已验证 {who} · 正在下载第 {page} 页"+(page==1?"":$" / {pages}"));
             string query=Jobs?"include_completed=true":$"page={page}";
             using var request=new HttpRequestMessage(HttpMethod.Get,$"https://esi.evetech.net/characters/{who.Id}/{Resource}?{query}");
             Sync.Identify(request);
             request.Headers.Authorization=new("Bearer",token);
             using var response=await http.SendAsync(request,cancel).ConfigureAwait(false);
-            cancel.ThrowIfCancellationRequested();
+            Login.CheckActive(who.Expiry,cancel);
+            if((int)response.StatusCode==401)
+                throw new InvalidDataException("登录凭证已失效（HTTP 401），请重新登录。原快照已保留。");
+            if((int)response.StatusCode==403)
+                throw new InvalidDataException($"无权读取个人{Label}（HTTP 403），请核对角色和 EVE 端授权。原快照已保留。");
             if((int)response.StatusCode==429)
             {
                 var retry=response.Headers.RetryAfter;
@@ -81,6 +84,7 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
         cancel.ThrowIfCancellationRequested();
         var data=Validate(new(who.Id,who.Name,(modified??started).ToUnixTimeSeconds(),rows.ToArray()));
         if(typeof(T)==typeof(AssetRow))data.Rows([]);
+        Login.CheckActive(who.Expiry,cancel);
         return data;
     }
 
@@ -145,12 +149,7 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
 
     internal List<PersonalSnapshot<T>> Save(string file,CancellationToken cancel=default,DateTime? expiry=null)
     {
-        void CheckActive()
-        {
-            cancel.ThrowIfCancellationRequested();
-            if(expiry<=DateTime.UtcNow)throw new InvalidDataException("授权已到期，请重新登录。");
-        }
-        CheckActive();
+        Login.CheckActive(expiry,cancel);
         using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Pooling=false}.ToString());
         db.Open();
         using var transaction=db.BeginTransaction();
@@ -171,7 +170,7 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
         var check=saved.Single(x=>x.character_id==character_id);
         if(check.fetched_at!=fetched_at || check.name!=name || !check.assets.SequenceEqual(assets))
             throw new InvalidDataException($"{Label}回读不一致，未保存。");
-        CheckActive();
+        Login.CheckActive(expiry,cancel);
         transaction.Commit();
         return saved;
     }
@@ -223,9 +222,21 @@ public partial class Shell
 
     async void ShowPersonalInventory<T>() where T:PersonalRow
     {
+        string file=Path.Combine(Sync.Root,"personal.db");
+        try
+        {
+            var all=await Task.Run(()=>PersonalSnapshot<T>.Read(file));
+            if(IsVisible)BuildPersonalInventory(file,all,Login.FetchInventory<T>).ShowDialog();
+        }
+        catch(Exception){MessageBox.Show(this,$"独立{PersonalSnapshot<T>.Label}库读取失败，未修改原库。");}
+    }
+
+    internal Window BuildPersonalInventory<T>(string file,List<PersonalSnapshot<T>> initial,
+        Func<string,long?,Action<string>,CancellationToken,Task<(PersonalSnapshot<T> Data,DateTime Expiry)>> fetch)
+        where T:PersonalRow
+    {
         bool prints=PersonalSnapshot<T>.Blueprints;
         string label=PersonalSnapshot<T>.Label;
-        string file=Path.Combine(Sync.Root,"personal.db");
         var panel=new StackPanel{Margin=new Thickness(18)};
         var win=new Window{Owner=this,Title="独立个人"+label,Width=590,Height=500,
             Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},
@@ -256,16 +267,16 @@ public partial class Shell
         }
         async Task Confirm(PersonalSnapshot<T> data,CancellationToken cancel=default,DateTime? expiry=null)
         {
-            cancel.ThrowIfCancellationRequested();
+            Login.CheckActive(expiry,cancel);
             if(!win.IsVisible)return;
             var warning=data.assets.Length==0?$"空快照将清空此角色已有的所有{label}记录。":$"仅替换此角色较早的{label}快照。";
             if(MessageBox.Show(win,$"{data}\n{warning}\n个人库未加密，是否保存？","确认角色与数量",
                 MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
             {note.Text="已放弃本次快照。";return;}
-            cancel.ThrowIfCancellationRequested();
+            Login.CheckActive(expiry,cancel);
             panel.IsEnabled=false;
             var saved=await Task.Run(()=>{
-                Directory.CreateDirectory(Sync.Root);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 return data.Save(file,cancel,expiry);
             });
             if(!win.IsVisible)return;
@@ -287,7 +298,7 @@ public partial class Shell
                 IProgress<string> progress=new Progress<string>(text=>{
                     if(pending==timeout && !timeout.IsCancellationRequested)note.Text=text;
                 });
-                var (data,expiry)=await Task.Run(()=>Login.FetchInventory<T>(clientId,expected,progress.Report,timeout.Token));
+                var (data,expiry)=await Task.Run(()=>fetch(clientId,expected,progress.Report,timeout.Token));
                 timeout.Token.ThrowIfCancellationRequested();
                 if(selected!=list.SelectedItem || pending!=timeout)return;
                 await Confirm(data,timeout.Token,expiry);
@@ -355,11 +366,7 @@ public partial class Shell
             catch(Exception){note.Text="导入或回读失败，请检查文件格式和本地存储。";}
             finally{panel.IsEnabled=true;}
         };
-        try
-        {
-            Refresh(await Task.Run(()=>PersonalSnapshot<T>.Read(file)));
-            if(IsVisible)win.ShowDialog();
-        }
-        catch(Exception){MessageBox.Show(this,$"独立{label}库读取失败，未修改原库。");}
+        Refresh(initial);
+        return win;
     }
 }

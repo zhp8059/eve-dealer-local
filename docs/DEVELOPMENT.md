@@ -1,6 +1,6 @@
 # EVE 工具集 · C# 开发指南
 
-从含 `native/Dealer.csproj` 的源码根目录运行 PowerShell。应用程序当前为 **0.9.68 预览版**。新接手先看[交接记录](HANDOFF.md)，再用本页准备工作环境。测试与本地交付分别见[验收规程](TESTING.md)和[发布流程](RELEASE.md)。
+从含 `native/Dealer.csproj` 的源码根目录运行 PowerShell。应用程序当前为 **0.9.69 预览版**。新接手先看[交接记录](HANDOFF.md)，再用本页准备工作环境。测试与本地交付分别见[验收规程](TESTING.md)和[发布流程](RELEASE.md)。
 
 ## 1. 确认开发边界
 
@@ -87,7 +87,7 @@ Get-FileHash -LiteralPath $exe -Algorithm SHA256
 | 物品与配方 | `Sync.Parse`、`Sync.Import`、`Data.ReadCatalog` | 新旧版本、损坏包、中途取消、导入后回读 |
 | 贸易与历史 | `Data.Scan`、`Trade.Match`、`ListingPlan.Estimate`、`Shell.FillHistory` | 单品与装货分开，47 条基线、过期与未来时间、取消续跑 |
 | 制造、研究与排程 | `Materials`、`ProductionChain.cs`、`Schedule.cs`、`Research.cs`、`Invention.cs` | 缺价、取整、BPC 剩余流程、同一库存只抵扣一次 |
-| 角色、资产、蓝图与任务 | `Login.Verify / FetchInventory`、`PersonalSnapshot<T>.Download / Save`、`JobRow.Occupied`、`Holding.Read`、`IndustryJob.Read` | 同号蓝图、任务过期、缺权限、换角、重号容器、旧快照拒绝、空列表确认、拷贝零流程、只有一张表的个人库 |
+| 角色、资产、蓝图与任务 | `Login.Verify / CheckActive / FetchInventory`、`PersonalSnapshot<T>.Download / Save`、`JobRow.Occupied`、`Holding.Read`、`IndustryJob.Read` | 同号蓝图、任务过期、拒绝回调、401 / 403、换角后迟到响应、重号容器、旧快照拒绝、空列表确认、拷贝零流程、只有一张表的个人库 |
 | 数据保护 | `Backup.Inspect`、`Backup.Copy`、`Backup.SaveStatic` | 目标已存在、备份不可读、取消、恢复到新文件 |
 
 对照[架构与数据](ARCHITECTURE.md)确认读写边界。在 `native/Checks.cs` 留下能复现本次差异的断言，保持 UI 线程只负责交互与结果提交。长操作要响应取消，返回时复核角色、数据源或路线仍与请求一致。

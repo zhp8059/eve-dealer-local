@@ -19,7 +19,8 @@ internal record LoginIdentity(long Id,string Name,DateTime Expiry,string[] Scope
         var lines=Character.Permissions.Where(p=>Requested.Contains(p.Scope) || Scopes.Contains(p.Scope))
             .Select(p=>$"{(Scopes.Contains(p.Scope)?"已返回":"未返回")} · {p.Label} · {p.Scope}");
         var extra=Scopes.Except(Character.Permissions.Select(p=>p.Scope)).Select(s=>"已返回 · "+s);
-        return $"验证时记录 · 到期时间 {Expiry.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n"+string.Join("\n",lines.Concat(extra));
+        var hint=Expiry<=DateTime.UtcNow?"已到期，请重新登录核对权限。":"记录仅反映验证当时的权限。";
+        return $"{hint}\n到期时间 {Expiry.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n"+string.Join("\n",lines.Concat(extra));
     }
     public override string ToString() => $"{Name}  ·  {Id}";
 }
@@ -27,6 +28,22 @@ internal record LoginIdentity(long Id,string Name,DateTime Expiry,string[] Scope
 internal static class Login
 {
     public const string Callback="http://localhost:8420/callback/";
+    internal const string AuthorizedApps="https://developers.eveonline.com/authorized-apps";
+
+    internal static void CheckActive(DateTime? expiry,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(expiry<=DateTime.UtcNow)throw new System.IO.InvalidDataException("授权已到期，请重新登录。");
+    }
+
+    internal static string AuthorizationCode(System.Collections.Specialized.NameValueCollection query)
+    {
+        if(query["error"]=="access_denied")throw new System.IO.InvalidDataException("已拒绝授权，未更新本地记录。");
+        if(query.GetValues("error")!=null || query.GetValues("code") is not [var code] || string.IsNullOrWhiteSpace(code))
+            throw new System.IO.InvalidDataException("授权未完成，请重新登录。");
+        return code;
+    }
+
     static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(25)};
     internal static Uri Endpoint(string url)
     {
@@ -44,6 +61,8 @@ internal static class Login
             AudienceValidator=(aud,_,_)=>aud.Contains(client)&&aud.Contains("EVE Online"),
             ValidateIssuerSigningKey=true,ValidateLifetime=true,RequireExpirationTime=true,ClockSkew=TimeSpan.Zero
         });
+        if(validation.Exception is SecurityTokenExpiredException)
+            throw new System.IO.InvalidDataException("授权已到期，请重新登录。");
         if(!validation.IsValid || validation.SecurityToken is not JsonWebToken jwt ||
            jwt.Subject?.Split(':') is not ["CHARACTER","EVE",var raw] ||
            !long.TryParse(raw,out var id)||id<=0)
@@ -78,7 +97,7 @@ internal static class Login
         server.Prefixes.Add(Callback);
         server.Start();
         Process.Start(new ProcessStartInfo(Url("authorization_endpoint")+"?"+await query.ReadAsStringAsync(cancel)){UseShellExecute=true});
-        string? code;
+        string code;
         while(true)
         {
             var ctx=await server.GetContextAsync().WaitAsync(cancel);
@@ -88,23 +107,26 @@ internal static class Login
             if(!req.IsLocal || !IPAddress.IsLoopback(req.RemoteEndPoint.Address) || req.HttpMethod!="GET" ||
                 req.Url?.AbsolutePath!="/callback/" || req.QueryString["state"]!=state)
             {reply.StatusCode=400;continue;}
-            code=req.QueryString["code"];
+            var response=req.QueryString;
             reply.ContentType="text/plain; charset=utf-8";
             reply.Close(Encoding.UTF8.GetBytes("已收到响应，请返回 EVE 工具集查看结果。"),false);
+            code=AuthorizationCode(response);
             break;
         }
         server.Stop();
-        if(string.IsNullOrEmpty(code)) throw new InvalidOperationException("取消授权");
+        cancel.ThrowIfCancellationRequested();
         using var body=new FormUrlEncodedContent(new Dictionary<string,string>{
             ["client_id"]=client,["code"]=code,["code_verifier"]=verifier,["grant_type"]="authorization_code"
         });
         using var res=await Http.PostAsync(Url("token_endpoint"),body,cancel);
+        if(res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest)
+            throw new System.IO.InvalidDataException("授权码无效或已过期，请核对应用登记并重新登录。");
         res.EnsureSuccessStatusCode();
         using var result=JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancel));
         var keys=new JsonWebKeySet(await Http.GetStringAsync(Url("jwks_uri"),cancel));
         var token=result.RootElement.GetProperty("access_token").GetString()!;
         var identity=await Verify(token,client,keys.GetSigningKeys());
-        cancel.ThrowIfCancellationRequested();
+        CheckActive(identity.Expiry,cancel);
         return await use(identity with {Requested=scopes.ToArray()},token);
     }
 }
@@ -162,9 +184,31 @@ public partial class Shell
         var forget=new Button{Content="移除此角色的本次验证记录",IsEnabled=false};
         panel.Children.Add(forget);
         var info=Label("");
+        var manage=new Button{Content="前往 EVE 官网管理授权"};
+        panel.Children.Add(manage);
+        Label("移除本机记录不会删除快照或撤销授权。需要撤销时，请在官网核对账号和应用后操作。");
+        manage.Click+=(_,_)=>{
+            try{Process.Start(new ProcessStartInfo(Login.AuthorizedApps){UseShellExecute=true});}
+            catch(Exception){status.Text="请用浏览器访问 "+Login.AuthorizedApps;}
+        };
+        var expiry=new System.Windows.Threading.DispatcherTimer();
+        void UpdateInfo()
+        {
+            expiry.Stop();
+            var who=list.SelectedItem as LoginIdentity;
+            info.Text=who?.Summary()??"";
+            if(who==null)return;
+            var remaining=who.Expiry-DateTime.UtcNow;
+            if(remaining>TimeSpan.Zero)
+            {
+                expiry.Interval=TimeSpan.FromSeconds(Math.Clamp(Math.Ceiling(remaining.TotalSeconds),1,3600));
+                expiry.Start();
+            }
+        }
+        expiry.Tick+=(_,_)=>UpdateInfo();
         list.SelectionChanged+=(_,_)=>{
             SelectScopes();
-            info.Text=(list.SelectedItem as LoginIdentity)?.Summary()??"";
+            UpdateInfo();
             forget.IsEnabled=list.SelectedItem!=null;
         };
         forget.Click+=(_,_)=>{
@@ -176,7 +220,7 @@ public partial class Shell
         };
         list.SelectedIndex=0;
         CancellationTokenSource? pending=null;
-        win.Closed+=(_,_)=>pending?.Cancel();
+        win.Closed+=(_,_)=>{expiry.Stop();pending?.Cancel();};
         start.Click+=async (_,_)=>{
             if(pending!=null){pending.Cancel();return;}
             using var timeout=pending=new(TimeSpan.FromMinutes(3));
@@ -188,7 +232,7 @@ public partial class Shell
                 var scopes=options.Children.Cast<CheckBox>().Where(c=>c.IsChecked==true).Select(c=>(string)c.Tag).ToArray();
                 if(scopes.Length==0){status.Text="请至少选择一项权限";return;}
                 var identity=await Login.Authorize(client.Text.Trim(),scopes,timeout.Token);
-                timeout.Token.ThrowIfCancellationRequested();
+                Login.CheckActive(identity.Expiry,timeout.Token);
                 identities[identity.Id]=identity;
                 list.ItemsSource=identities.Values.ToList();
                 list.SelectedItem=identity;
@@ -198,6 +242,7 @@ public partial class Shell
                     :"身份已验证 · 仅保留本次运行的角色资料";
             }
             catch(OperationCanceledException){status.Text="登录取消或超时";}
+            catch(System.IO.InvalidDataException ex){status.Text=ex.Message;}
             catch(HttpListenerException){status.Text="无法启动本地回调，请检查 8420 端口及系统监听权限。";}
             catch(ArgumentException){status.Text="请检查 Client ID，应为 32 位十六进制。";}
             catch(HttpRequestException){status.Text="登录服务请求失败，请检查网络和应用登记。";}

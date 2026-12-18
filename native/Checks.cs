@@ -100,6 +100,7 @@ internal static class Checks
         await Reject(p=>Page(1,qty:0));
         await Reject(p=>new(System.Net.HttpStatusCode.TooManyRequests){Headers={{"Retry-After","10"}}});
         await Reject(p=>new(System.Net.HttpStatusCode.Unauthorized));
+        await Reject(p=>p==1?Page(2):new(System.Net.HttpStatusCode.Forbidden));
         await Reject(p=>new(System.Net.HttpStatusCode.PartialContent));
         await Reject(p=>{var page=Page(2,p);page.Content.Headers.LastModified=null;return page;});
         await Reject(p=>new(System.Net.HttpStatusCode.Redirect));
@@ -312,6 +313,54 @@ internal static class Checks
             throw new InvalidOperationException("task snapshot isolation");
     }
 
+    static async Task CheckAuthorization<T>(Shell shell,string file,LoginIdentity previous) where T:PersonalRow
+    {
+        var all=PersonalSnapshot<T>.Read(file).OrderBy(x=>x.character_id).ToList();
+        var before=File.ReadAllBytes(file);
+        string scope=PersonalSnapshot<T>.Scope;
+        var pilot=previous with {Id=1,Name="A",Requested=[scope],Scopes=[scope]};
+        var path=PersonalSnapshot<T>.Jobs?"industry/jobs":PersonalSnapshot<T>.Blueprints?"blueprints":"assets";
+        async Task Reject(LoginIdentity identity,int code,string expected)
+        {
+            using var client=new HttpClient(new InventoryPages(_=>code==0
+                ?throw new InvalidOperationException("request without permission")
+                :new System.Net.Http.HttpResponseMessage((System.Net.HttpStatusCode)code)
+                    {Content=new StringContent("ignored-private-response")},path));
+            try{await PersonalSnapshot<T>.Download(identity,"simulated",1,client,_=>{},default);}
+            catch(InvalidDataException ex) when(ex.Message.Contains(expected) &&
+                !ex.Message.Contains("ignored-private-response") && !ex.Message.Contains("simulated")){return;}
+            throw new InvalidOperationException("personal permission rejection");
+        }
+        await Reject(pilot with {Scopes=[PersonalSnapshot<T>.Jobs?PersonalAssets.Scope:PersonalJobs.Scope]},0,"未授予");
+        await Reject(pilot with {Expiry=DateTime.UtcNow.AddSeconds(-1)},0,"重新登录");
+        await Reject(pilot,401,"重新登录");
+        await Reject(pilot,403,"无权读取");
+
+        var started=new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply=new TaskCompletionSource<(PersonalSnapshot<T>,DateTime)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var view=shell.BuildPersonalInventory(file,all,(_,id,_,token)=>{
+            if(id!=1)throw new InvalidOperationException("wrong request target");
+            started.SetResult(token);
+            return reply.Task;
+        });
+        try
+        {
+            var panel=(Controls.StackPanel)((Controls.ScrollViewer)view.Content).Content;
+            var list=panel.Children.OfType<Controls.ComboBox>().Single();
+            var sync=panel.Children.OfType<Controls.Button>().Single(b=>b.Content.ToString()!.StartsWith("登录 EVE"));
+            var note=panel.Children.OfType<Controls.TextBlock>().Last();
+            sync.RaiseEvent(new RoutedEventArgs(Controls.Button.ClickEvent));
+            var token=await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            list.SelectedIndex=1;
+            reply.SetResult((all[0],DateTime.UtcNow.AddMinutes(1)));
+            var wait=Stopwatch.StartNew();
+            while(Equals(sync.Content,"取消同步") && wait.Elapsed<TimeSpan.FromSeconds(5))await Task.Delay(10);
+            if(!token.IsCancellationRequested || !ReferenceEquals(list.SelectedItem,all[1]) || !note.Text.Contains("已取消") ||
+                !File.ReadAllBytes(file).SequenceEqual(before))throw new InvalidOperationException("late response after character switch");
+        }
+        finally{view.Close();}
+    }
+
     public static int Run(string[] args)
     {
         static void Require(bool ok, string test)
@@ -327,12 +376,20 @@ internal static class Checks
             {
                 using var rsa=System.Security.Cryptography.RSA.Create(2048);
                 var key=new Microsoft.IdentityModel.Tokens.RsaSecurityKey(rsa){KeyId="local-test"};
-                var jwt=new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(
+                string TestToken(DateTime end)=>new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(
                     new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor{
                         Issuer="https://login.eveonline.com/",Audiences={"test","EVE Online"},
+                        IssuedAt=DateTime.UtcNow.AddMinutes(-5),NotBefore=DateTime.UtcNow.AddMinutes(-5),Expires=end,
                         Claims=new Dictionary<string,object>{{"sub","CHARACTER:EVE:42"},{"name","Test"},{"scp",new[]{"scope-a","scope-b"}}},
                         SigningCredentials=new(key,Microsoft.IdentityModel.Tokens.SecurityAlgorithms.RsaSha256)
                     });
+                var jwt=TestToken(DateTime.UtcNow.AddMinutes(20));
+                try
+                {
+                    await Login.Verify(TestToken(DateTime.UtcNow.AddMinutes(-1)),"test",[key]);
+                    throw new InvalidOperationException("accepted expired token");
+                }
+                catch(InvalidDataException ex) when(ex.Message.Contains("重新登录")){}
                 var identity=await Login.Verify(jwt,"test",[key]);
                 Require(identity.Id==42 && identity.Scopes.Length==2,"identity");
                 var assetsScope=Character.Permissions[0].Scope;
@@ -345,6 +402,14 @@ internal static class Checks
                 bool rejected=false;
                 try{await Login.Verify(jwt,"other",[key]);}catch(InvalidOperationException){rejected=true;}
                 Require(rejected,"audience");
+                Require(Login.AuthorizationCode(new(){{"code","accepted"}})=="accepted","single authorization code");
+                foreach(var query in new System.Collections.Specialized.NameValueCollection[]{
+                    new(){{"code","sample"},{"error","access_denied"}},new(){{"code","sample"},{"code","duplicate"}},
+                    new(){{"error","sample"}},new()})
+                {
+                    try{Login.AuthorizationCode(query);throw new InvalidOperationException("invalid login callback");}
+                    catch(InvalidDataException ex){Require(!ex.Message.Contains("sample"),"callback privacy");}
+                }
                 List<Holding> holdings=[];
                 Finance? finance=null;
                 Operations? ops=null;
@@ -379,7 +444,7 @@ internal static class Checks
                 Require(item.Matches("TRIT") && item.Matches("34") && item.Matches("三钛"),"search");
                 var w = new Shell { Width=850, Height=540, ShowInTaskbar=false, Opacity=0 };
                 w.Show();
-                var sampleLogins=new Dictionary<long,LoginIdentity>{{42,partialLogin},{43,otherLogin}};
+                var sampleLogins=new Dictionary<long,LoginIdentity>{{42,partialLogin},{43,otherLogin with {Expiry=DateTime.UtcNow.AddMinutes(-1)}}};
                 var loginView=w.BuildLoginWindow(sampleLogins);
                 var loginPanel=(Controls.StackPanel)((Controls.ScrollViewer)loginView.Content).Content;
                 var choices=loginPanel.Children.OfType<Controls.WrapPanel>().SelectMany(x=>x.Children.Cast<UIElement>()).ToArray();
@@ -401,9 +466,13 @@ internal static class Checks
                 Require(SelectedScopes().SequenceEqual(new[]{jobsScope}),"job preset");
                 loginPanel.Children.OfType<Controls.ComboBox>().Single().SelectedIndex=1;
                 Require(SelectedScopes().Length==0,"switch clears pending scopes");
+                Require(loginPanel.Children.OfType<Controls.TextBlock>().Any(x=>x.Text.Contains("已到期，请重新登录")) &&
+                    loginPanel.Children.OfType<Controls.Button>().Any(x=>Equals(x.Content,"前往 EVE 官网管理授权")),"expired identity guidance");
                 loginPanel.Children.OfType<Controls.Button>().Single(x=>Equals(x.Content,"移除此角色的本次验证记录"))
                     .RaiseEvent(new RoutedEventArgs(Controls.Button.ClickEvent));
-                Require(sampleLogins.Count==1 && sampleLogins.ContainsKey(42),"forget only selected identity");
+                Require(sampleLogins.Count==1 && sampleLogins.ContainsKey(42) &&
+                    loginPanel.Children.OfType<Controls.TextBlock>().Any(x=>x.Text.Contains("未撤销 EVE 端授权")) &&
+                    !loginPanel.Children.OfType<Controls.TextBlock>().Any(x=>x.Text.Contains("已到期，请重新登录")),"forget only selected identity");
                 loginView.Close();
                 var assetDb=System.IO.Path.GetTempFileName();
                 try
@@ -429,6 +498,10 @@ internal static class Checks
                     await CheckBlueprintSync(assetDb,partialLogin,w);
                     Stage("personal-industry-jobs");
                     await CheckJobSync(assetDb,partialLogin,w);
+                    Stage("personal-authorization");
+                    await CheckAuthorization<AssetRow>(w,assetDb,partialLogin);
+                    await CheckAuthorization<BlueprintRow>(w,assetDb,partialLogin);
+                    await CheckAuthorization<JobRow>(w,assetDb,partialLogin);
                     (snapshotA with {fetched_at=201,assets=[]}).Save(assetDb);
                     var replaced=PersonalAssets.Read(assetDb);
                     Require(replaced[0].assets.Length==0 && replaced[1].assets.Length==1,"replace one snapshot");

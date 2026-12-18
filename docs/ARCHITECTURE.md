@@ -1,6 +1,6 @@
 # 运行架构与数据边界
 
-以下记录 `0.9.68` 的实现。后续私人数据同步见[开发计划](ROADMAP.md)。文件名均相对 `native/`。
+以下记录 `0.9.69` 的实现。后续私人数据同步见[开发计划](ROADMAP.md)。文件名均相对 `native/`。
 
 ## 1. 启动和界面状态
 
@@ -50,9 +50,11 @@
 
 ### 身份、个人资产、蓝图、任务与旧库
 
-`Login.Authorize` 通过系统浏览器和本机回调发起 PKCE。`Login.Verify` 核验签名、签发方、受众、时效和角色标识。当前仅在内存中保存身份及权限快照。角色切换清空待申请项，移除记录仅影响本次运行。
+`Login.Authorize` 通过系统浏览器和本机回调发起 PKCE。`Login.Verify` 核验签名、签发方、受众、时效和角色标识。当前仅在内存中保存身份及权限快照。角色切换清空待申请项，移除记录仅影响本次运行。选中记录到期后由 WPF 定时器更新提示，关闭窗口时停止定时器。授权管理按钮只打开 [EVE 官方已授权应用页](https://developers.eveonline.com/authorized-apps)，由用户在浏览器操作。应用不保存刷新令牌，也不执行远端撤销。
 
-在线入口 `Login.FetchInventory<T>` 按类型仅请求个人资产、个人蓝图或个人工业任务中的一项权限。登录验证结束后将本次访问令牌交给 `PersonalSnapshot<T>.Download`，仅随单次请求头发往固定的 ESI 主机，禁止自动重定向。身份记录、错误提示和存储对象均不含令牌。角色从已验证身份取得，已选角色须与其一致。切换角色或关闭窗口时取消下载。
+校验本机来源、回调路径与 state 后，`Login.AuthorizationCode` 只接受单个非空授权码。拒绝携带错误参数、重复或缺少授权码的回调。提示不显示服务端返回的错误描述。响应为 401 时提示重新登录，403 时提示核对角色和授权。两者都不能单独证明已撤销授权。
+
+在线入口 `Login.FetchInventory<T>` 按类型仅请求个人资产、个人蓝图或个人工业任务中的一项权限。登录验证结束后将本次访问令牌交给 `PersonalSnapshot<T>.Download`，仅随单次请求头发往固定的 ESI 主机，禁止自动重定向。身份记录、错误提示和存储对象均不含令牌。角色从已验证身份取得，已选角色须与其一致。切换角色或关闭窗口时取消下载。`Login.CheckActive` 在请求前后、下载校验完成、显示与返回保存确认时以及事务提交前检查取消和有效期。过期响应不展示保存确认，确认过程中到期则放弃写入。本地 JSON 导入无需授权。
 
 按 [ESI 接口定义](https://esi.evetech.net/meta/openapi.json?compatibility_date=2026-08-18) 调用 `GET /characters/{character_id}/assets?page=1` 或 `GET /characters/{character_id}/blueprints?page=1`，再依 [X-Pages](https://developers.eveonline.com/docs/services/esi/pagination/x-pages/) 顺序获取余页。仅接受 HTTP 200 和明确的正页数。跨页校验页数及 Last-Modified，缺少修改时间时要求多页提供相同且未过期的 Expires。多页出现空页即放弃，单页空数组需二次确认。快照优先使用修改时间，缺失时取请求开始时间。此策略可能拒绝缓存头不全的响应，需用真实服务复核。
 
