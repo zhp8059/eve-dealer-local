@@ -11,18 +11,20 @@ using Microsoft.Win32;
 
 namespace Dealer;
 
-internal record AssetRow(long item_id,int type_id,long quantity,long location_id,string location_flag);
+internal abstract record PersonalRow;
+internal record AssetRow(long item_id,int type_id,long quantity,long location_id,string location_flag):PersonalRow;
 internal sealed record BlueprintRow(long item_id,int type_id,long quantity,long location_id,string location_flag,
     [property:JsonRequired] int material_efficiency,[property:JsonRequired] int time_efficiency,[property:JsonRequired] int runs)
     :AssetRow(item_id,type_id,quantity,location_id,location_flag);
 
-internal record PersonalSnapshot<T>(long character_id,string name,long fetched_at,T[] assets) where T:AssetRow
+internal record PersonalSnapshot<T>(long character_id,string name,long fetched_at,T[] assets) where T:PersonalRow
 {
     internal static bool Blueprints=>typeof(T)==typeof(BlueprintRow);
-    internal static string Scope=>Blueprints?"esi-characters.read_blueprints.v1":"esi-assets.read_assets.v1";
-    internal static string Label=>Blueprints?"蓝图":"资产";
-    static string Resource=>Blueprints?"blueprints":"assets";
-    static string Table=>"personal_"+Resource;
+    internal static bool Jobs=>typeof(T)==typeof(JobRow);
+    internal static string Scope=>Jobs?"esi-industry.read_character_jobs.v1":Blueprints?"esi-characters.read_blueprints.v1":"esi-assets.read_assets.v1";
+    internal static string Label=>Jobs?"工业任务":Blueprints?"蓝图":"资产";
+    static string Resource=>Jobs?"industry/jobs":Blueprints?"blueprints":"assets";
+    static string Table=>Jobs?"personal_jobs":"personal_"+Resource;
 
     internal static async Task<PersonalSnapshot<T>> Download(LoginIdentity who,string token,long? expected,HttpClient http,
         Action<string> report,CancellationToken cancel)
@@ -37,8 +39,9 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
         {
             cancel.ThrowIfCancellationRequested();
             if(who.Expiry<=DateTime.UtcNow)throw new InvalidDataException("授权已到期，请重新登录。");
-            report($"已验证 {who} · 正在下载第 {page} 页"+(page==1?"":$" / {pages}"));
-            using var request=new HttpRequestMessage(HttpMethod.Get,$"https://esi.evetech.net/characters/{who.Id}/{Resource}?page={page}");
+            report(Jobs?$"已验证 {who} · 正在下载个人工业任务":$"已验证 {who} · 正在下载第 {page} 页"+(page==1?"":$" / {pages}"));
+            string query=Jobs?"include_completed=true":$"page={page}";
+            using var request=new HttpRequestMessage(HttpMethod.Get,$"https://esi.evetech.net/characters/{who.Id}/{Resource}?{query}");
             Sync.Identify(request);
             request.Headers.Authorization=new("Bearer",token);
             using var response=await http.SendAsync(request,cancel).ConfigureAwait(false);
@@ -50,10 +53,18 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
                 throw new InvalidDataException(delay>TimeSpan.Zero?$"{Label}请求受限，请在 {Math.Ceiling(delay.Value.TotalSeconds)} 秒后重试。":$"{Label}请求受限，请稍后重试。");
             }
             if((int)response.StatusCode!=200)throw new InvalidDataException($"第 {page} 页请求失败（HTTP {(int)response.StatusCode}），本批已放弃。");
-            if(!response.Headers.TryGetValues("X-Pages",out var counts) || counts.ToArray() is not [var raw] ||
-               !int.TryParse(raw,out int total) || total<1 || (page>1 && total!=pages))
-                throw new InvalidDataException($"{Label}页数缺失或变化，请重新同步。");
-            pages=total;
+            if(Jobs)
+            {
+                if(response.Headers.TryGetValues("X-Pages",out var extra) && extra.ToArray() is not ["1"])
+                    throw new InvalidDataException("任务响应意外分页，已放弃本批。");
+            }
+            else
+            {
+                if(!response.Headers.TryGetValues("X-Pages",out var counts) || counts.ToArray() is not [var raw] ||
+                   !int.TryParse(raw,out int total) || total<1 || (page>1 && total!=pages))
+                    throw new InvalidDataException($"{Label}页数缺失或变化，请重新同步。");
+                pages=total;
+            }
             var headers=response.Content.Headers;
             if(page==1)
             {
@@ -69,7 +80,7 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
         }
         cancel.ThrowIfCancellationRequested();
         var data=Validate(new(who.Id,who.Name,(modified??started).ToUnixTimeSeconds(),rows.ToArray()));
-        if(!Blueprints)data.Rows([]);
+        if(typeof(T)==typeof(AssetRow))data.Rows([]);
         return data;
     }
 
@@ -81,9 +92,15 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
            data.fetched_at<=0 || data.fetched_at>DateTimeOffset.UtcNow.ToUnixTimeSeconds() || data.assets==null)
             throw new InvalidDataException($"角色、采集时间或{Label}列表无效。");
         HashSet<long> seen=[];
-        foreach(var row in data.assets)
+        foreach(var entry in data.assets)
         {
-            if(row==null || row.item_id<=0 || row.type_id<=0 || row.location_id<=0 ||
+            if(entry is JobRow job)
+            {
+                job.Validate(data.character_id);
+                if(!seen.Add(job.job_id))throw new InvalidDataException("任务 ID 重复。");
+                continue;
+            }
+            if(entry is not AssetRow row || row.item_id<=0 || row.type_id<=0 || row.location_id<=0 ||
                string.IsNullOrWhiteSpace(row.location_flag) || !seen.Add(row.item_id))
                 throw new InvalidDataException($"{Label}字段无效或实例 ID 重复。");
             if(row is BlueprintRow bp)
@@ -159,15 +176,21 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
         return saved;
     }
 
-    internal List<Holding> Rows(Item[] catalog,PersonalAssets? inventory=null)
+    internal List<Holding> Rows(Item[] catalog,PersonalAssets? inventory=null,PersonalJobs? jobs=null)
     {
         var names=catalog.ToDictionary(x=>x.Id,x=>x.Name);
         string Label(int id)=>names.GetValueOrDefault(id,$"类型 #{id}");
         if(inventory!=null && inventory.character_id!=character_id)throw new InvalidDataException("容器归属不一致。");
-        AssetRow[] containers=Blueprints?inventory?.assets??[]:assets;
+        if(assets is not AssetRow[] records)throw new InvalidOperationException("任务无法作为库存查看。");
+        if(jobs!=null && jobs.character_id!=character_id)throw new InvalidDataException("任务归属不一致。");
+        bool expired=jobs!=null && JobRow.Stale(jobs.fetched_at,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var occupied=jobs==null || expired?null:JobRow.Occupied(jobs);
+        string State(BlueprintRow bp)=>occupied?.GetValueOrDefault((bp.item_id,bp.type_id),"快照未见占用")
+            ??(expired?"任务已过期 · 未知":"任务未同步");
+        AssetRow[] containers=Blueprints?inventory?.assets??[]:records;
         var index=containers.ToDictionary(x=>x.item_id);
         List<Holding> rows=[];
-        foreach(var row in assets)
+        foreach(var row in records)
         {
             var site=row.location_id;
             Stack<string> path=new();
@@ -184,7 +207,7 @@ internal record PersonalSnapshot<T>(long character_id,string name,long fetched_a
             string kind=bp==null?"资产":bp.quantity==-2?"拷贝 BPC":"原图 BPO";
             rows.Add(new("char:"+character_id,row.item_id,row.type_id,Label(row.type_id),name,kind,
                 row.quantity<0?1:row.quantity,bp?.material_efficiency,bp?.time_efficiency,bp?.runs>=0?bp.runs:null,
-                string.Join(" / ",path),bp==null?"—":"任务未同步",fetched_at){Site=site});
+                string.Join(" / ",path),bp==null?"—":State(bp),fetched_at){Site=site});
         }
         return rows;
     }
@@ -196,8 +219,9 @@ public partial class Shell
 {
     void PersonalInventory(object sender,RoutedEventArgs e)=>ShowPersonalInventory<AssetRow>();
     void PersonalPrints(object sender,RoutedEventArgs e)=>ShowPersonalInventory<BlueprintRow>();
+    void PersonalIndustry(object sender,RoutedEventArgs e)=>ShowPersonalInventory<JobRow>();
 
-    async void ShowPersonalInventory<T>() where T:AssetRow
+    async void ShowPersonalInventory<T>() where T:PersonalRow
     {
         bool prints=PersonalSnapshot<T>.Blueprints;
         string label=PersonalSnapshot<T>.Label;
@@ -209,7 +233,8 @@ public partial class Shell
         var list=new ComboBox();
         var open=new Button{Content="查看选中角色",IsEnabled=false};
         var import=new Button{Content="导入完整资产快照 JSON"};
-        if(prints)import.Visibility=Visibility.Collapsed;
+        bool allowImport=typeof(T)==typeof(AssetRow);
+        if(!allowImport)import.Visibility=Visibility.Collapsed;
         var hint=new TextBlock{Text=$"在线同步仅申请个人{label}读取权限。请填写应用 Client ID，登记下方回调。同步中换角会取消下载。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,15,0,6)};
         var callback=new TextBox{Text=Login.Callback,IsReadOnly=true};
         var client=new TextBox{Padding=new Thickness(6),ToolTip="32 位 Client ID，无需密钥"};
@@ -281,11 +306,12 @@ public partial class Shell
                 open.IsEnabled=list.SelectedItem is PersonalSnapshot<T>;
             }
         };
-        void Display(PersonalSnapshot<T> data,List<Holding> rows)
+        void Display(PersonalSnapshot<T> data,List<Holding> rows,PersonalJobs? jobs)
         {
             var pilot=new Character(data.character_id,data.name,"",prints?0:rows.Count,prints?rows.Count:0,null);
             var view=HoldingsWindow(rows,personal:pilot,blueprints:prints);
-            if(prints)view.Title=$"{data.name} · {data.character_id} · 个人蓝图只读快照";
+            if(prints)view.Title=$"{data.name} · {data.character_id} · 个人蓝图只读快照"+
+                (jobs==null?"":$" · 任务快照 {DateTimeOffset.FromUnixTimeSeconds(jobs.fetched_at).LocalDateTime:g}");
             view.Owner=win;
             view.ShowDialog();
         }
@@ -294,16 +320,24 @@ public partial class Shell
             panel.IsEnabled=false;
             try
             {
-                var rows=await Task.Run(()=>{
+                if(data is PersonalJobs tasks)
+                {
+                    var jobs=await Task.Run(()=>JobRow.Display(tasks,items));
+                    var pilot=new Character(data.character_id,data.name,"",0,0,null);
+                    if(win.IsVisible)JobsWindow(win,pilot,jobs,data.fetched_at).ShowDialog();
+                    return;
+                }
+                var (rows,linked)=await Task.Run(()=>{
                     var inventory=prints?PersonalAssets.Read(file,data.character_id).SingleOrDefault():null;
-                    return data.Rows(items,inventory);
+                    var jobs=prints?PersonalJobs.Read(file,data.character_id).SingleOrDefault():null;
+                    return (data.Rows(items,inventory,jobs),jobs);
                 });
-                if(win.IsVisible)Display(data,rows);
+                if(win.IsVisible)Display(data,rows,linked);
             }
             catch(Exception){note.Text=$"无法读取该角色的{label}快照。";}
             finally{panel.IsEnabled=true;}
         };
-        if(!prints)import.Click+=async (_,_)=>{
+        if(allowImport)import.Click+=async (_,_)=>{
             var dialog=new OpenFileDialog{Filter="资产快照|*.json"};
             if(dialog.ShowDialog(win)!=true)return;
             panel.IsEnabled=false;

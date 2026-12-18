@@ -48,7 +48,9 @@ internal static class Checks
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
-            if(request.RequestUri?.AbsoluteUri!=$"https://esi.evetech.net/characters/1/{resource}?page={++page}" ||
+            page++;
+            var path=resource=="industry/jobs"?resource+"?include_completed=true":resource+"?page="+page;
+            if(request.RequestUri?.AbsoluteUri!=$"https://esi.evetech.net/characters/1/{path}" ||
                request.Headers.Authorization?.ToString()!="Bearer simulated" ||
                request.Headers.GetValues("X-Compatibility-Date").Single()!="2026-08-18")
                 throw new InvalidOperationException("asset request");
@@ -222,6 +224,94 @@ internal static class Checks
             throw new InvalidOperationException("blueprint clear isolation");
     }
 
+    static async Task CheckJobSync(string db,LoginIdentity who,Shell shell)
+    {
+        var pilot=who with {Id=1,Name="A",Scopes=["esi-industry.read_character_jobs.v1"]};
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        string[] states=["active","paused","ready","delivered","cancelled","reverted"];
+        var end=DateTimeOffset.FromUnixTimeSeconds(now+900);
+        var entries=states.Select((status,i)=>new JobRow(400+i,1,1,30+i,34,5,status,end)).ToArray();
+        var prints=new PersonalBlueprints(1,"A",400,entries.Select(j=>
+            new BlueprintRow(j.blueprint_id,34,-1,11,"Hangar",10,20,-1)).ToArray());
+        prints.Save(db);
+        if(PersonalJobs.Read(db).Count!=0 || prints.Rows([])[0].Job!="任务未同步")
+            throw new InvalidOperationException("no task table");
+        new PersonalJobs(1,"A",100,[]).Save(db);
+        var other=new PersonalJobs(2,"B",now-1,[entries[0] with {installer_id=2,status="delivered"}]);
+        other.Save(db);
+        var before=File.ReadAllBytes(db);
+        var originalAssets=System.Text.Json.JsonSerializer.Serialize(PersonalAssets.Read(db));
+        var originalPrints=System.Text.Json.JsonSerializer.Serialize(PersonalBlueprints.Read(db));
+        HttpResponseMessage Reply(params JobRow[] values)
+        {
+            var res=new HttpResponseMessage{Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(values))};
+            res.Content.Headers.LastModified=DateTimeOffset.FromUnixTimeSeconds(now-10);
+            return res;
+        }
+        async Task<PersonalJobs> Fetch(Func<int,HttpResponseMessage> respond,LoginIdentity? identity=null,CancellationToken token=default)
+        {
+            using var http=new HttpClient(new InventoryPages(respond,"industry/jobs"));
+            return await PersonalJobs.Download(identity??pilot,"simulated",1,http,_=>{},token);
+        }
+        async Task Reject(Func<int,HttpResponseMessage> respond,LoginIdentity? identity=null,CancellationToken token=default)
+        {
+            try{(await Fetch(respond,identity,token)).Save(db,token);}
+            catch(Exception ex) when(ex is InvalidDataException or OperationCanceledException or System.Text.Json.JsonException)
+            {
+                if(!File.ReadAllBytes(db).SequenceEqual(before))throw new InvalidOperationException("failed jobs changed database");
+                return;
+            }
+            throw new InvalidOperationException("invalid job batch accepted");
+        }
+        HttpResponseMessage NoRequest(int page)=>throw new InvalidOperationException("unauthorized task request");
+        await Reject(NoRequest,pilot with {Scopes=[PersonalBlueprints.Scope]});
+        await Reject(NoRequest,pilot with {Id=2});
+        await Reject(NoRequest,token:new CancellationToken(true));
+        await Reject(_=>new(System.Net.HttpStatusCode.Forbidden));
+        await Reject(_=>{var res=Reply(entries);res.Headers.Add("X-Pages","2");return res;});
+        await Reject(_=>Reply(entries[0],entries[0]));
+        await Reject(_=>Reply(entries[0] with {status="unsupported"}));
+        await Reject(_=>Reply(entries[0] with {installer_id=2}));
+        await Reject(_=>Reply(entries[0] with {blueprint_id=0}));
+        await Reject(_=>Reply(entries[0] with {runs=0}));
+        await Reject(_=>new(){Content=new StringContent("[")});
+        int calls=0;
+        var downloaded=await Fetch(_=>{calls++;return Reply(entries);});
+        downloaded.Save(db);
+        var saved=PersonalJobs.Read(db,1).Single();
+        var otherPrints=PersonalBlueprints.Read(db,2).Single();
+        var linked=prints.Rows([],jobs:saved);
+        if(calls!=1 || saved.assets.Length!=6 || !linked.Select(h=>h.Job).SequenceEqual(new[]{
+            "制造 · 进行中","制造 · 暂停","制造 · 待交付","快照未见占用","快照未见占用","快照未见占用"}) ||
+           otherPrints.Rows([],jobs:PersonalJobs.Read(db,2).Single()).Single().Job!="快照未见占用" ||
+           !JobRow.Stale(now-300,now) || JobRow.Stale(now-299,now) ||
+           prints.Rows([],jobs:saved with {fetched_at=now-301})[0].Job!="任务已过期 · 未知")
+            throw new InvalidOperationException("job occupancy");
+        try{prints.Rows([],jobs:other);throw new InvalidOperationException("cross character jobs");}
+        catch(InvalidDataException){}
+        var jobs=JobRow.Display(saved,[]);
+        var actor=new Character(1,"A","",0,6,null);
+        var view=shell.JobsWindow(shell,actor,jobs,saved.fetched_at);
+        var panel=(Controls.DockPanel)view.Content;
+        var bar=panel.Children.OfType<Controls.WrapPanel>().Single();
+        if(panel.Children.OfType<Controls.DataGrid>().Single().Items.Count!=6 ||
+           bar.Children.OfType<Controls.ComboBox>().Single().Visibility!=Visibility.Collapsed ||
+           !bar.Children.OfType<Controls.TextBlock>().Single().Text.Contains("未交付 3") ||
+           jobs.Single(j=>j.BlueprintId==33).State!="已交付")throw new InvalidOperationException("personal task view");
+        view.Close();
+        try{shell.JobsWindow(shell,actor,[jobs[0] with {Scope="corp:1"}],saved.fetched_at);
+            throw new InvalidOperationException("corporation in personal task view");}
+        catch(InvalidDataException){}
+        var empty=await Fetch(_=>Reply());
+        (empty with {fetched_at=now}).Save(db);
+        try{saved.Save(db);throw new InvalidOperationException("stale job overwrite");}
+        catch(InvalidDataException){}
+        if(PersonalJobs.Read(db,1).Single().assets.Length!=0 || PersonalJobs.Read(db,2).Single().assets.Length!=1 ||
+           originalAssets!=System.Text.Json.JsonSerializer.Serialize(PersonalAssets.Read(db)) ||
+           originalPrints!=System.Text.Json.JsonSerializer.Serialize(PersonalBlueprints.Read(db)))
+            throw new InvalidOperationException("task snapshot isolation");
+    }
+
     public static int Run(string[] args)
     {
         static void Require(bool ok, string test)
@@ -337,6 +427,8 @@ internal static class Checks
                     await CheckAssetSync(assetDb,partialLogin);
                     Stage("personal-blueprint-pages");
                     await CheckBlueprintSync(assetDb,partialLogin,w);
+                    Stage("personal-industry-jobs");
+                    await CheckJobSync(assetDb,partialLogin,w);
                     (snapshotA with {fetched_at=201,assets=[]}).Save(assetDb);
                     var replaced=PersonalAssets.Read(assetDb);
                     Require(replaced[0].assets.Length==0 && replaced[1].assets.Length==1,"replace one snapshot");

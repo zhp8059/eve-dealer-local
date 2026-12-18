@@ -56,7 +56,7 @@ internal static class Login
         Authorize(client,scopes,cancel,(identity,_)=>Task.FromResult(identity));
 
     internal static Task<(PersonalSnapshot<T> Data,DateTime Expiry)> FetchInventory<T>(string client,long? expected,
-        Action<string> report,CancellationToken cancel) where T:AssetRow =>
+        Action<string> report,CancellationToken cancel) where T:PersonalRow =>
         Authorize(client,[PersonalSnapshot<T>.Scope],cancel,async (identity,token)=>
             (await PersonalSnapshot<T>.Download(identity,token,expected,Http,report,cancel),identity.Expiry));
 
@@ -148,7 +148,7 @@ public partial class Shell
         }
         Preset("个人库存",PersonalAssets.Scope);
         Preset("蓝图与资产",PersonalAssets.Scope,PersonalBlueprints.Scope);
-        Preset("工业任务","esi-industry.read_character_jobs.v1");
+        Preset("工业任务",PersonalJobs.Scope);
         Preset("个人交易","esi-markets.read_character_orders.v1","esi-wallet.read_character_wallet.v1");
         Preset("清空");
         panel.Children.Add(options);

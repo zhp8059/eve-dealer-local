@@ -19,7 +19,7 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
 
     internal static void Identify(HttpRequestMessage request)
     {
-        request.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.67 (+https://github.com/zhp8059/eve-dealer-local)");
+        request.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.68 (+https://github.com/zhp8059/eve-dealer-local)");
         if(request.RequestUri?.Host=="esi.evetech.net")request.Headers.Add("X-Compatibility-Date","2026-08-18");
     }
 

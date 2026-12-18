@@ -28,7 +28,7 @@ internal record Character(long Id,string Name,string Corporation,long Assets,lon
     internal static readonly (string Label,string Scope)[] Permissions=[
         ("个人资产",PersonalAssets.Scope),
         ("个人蓝图",PersonalBlueprints.Scope),
-        ("个人工业","esi-industry.read_character_jobs.v1"),
+        ("个人工业",PersonalJobs.Scope),
         ("个人技能","esi-skills.read_skills.v1"),
         ("个人订单","esi-markets.read_character_orders.v1"),
         ("个人钱包","esi-wallet.read_character_wallet.v1"),
@@ -69,6 +69,9 @@ internal record Character(long Id,string Name,string Corporation,long Assets,lon
 
 internal record IndustryJob(string Scope,long Id,long? Installer,string Activity,string Blueprint,long? Runs,string Status,string End)
 {
+    public long? BlueprintId {get;init;}
+    public string State=>JobRow.StatusName(Status);
+
     internal static List<IndustryJob> Read(string file,long pilot)
     {
         if(pilot<=0)throw new ArgumentOutOfRangeException(nameof(pilot));
@@ -152,10 +155,13 @@ public partial class Shell
         return win;
     }
 
-    internal Window JobsWindow(Window owner,Character pilot,List<IndustryJob> jobs)
+    internal Window JobsWindow(Window owner,Character pilot,List<IndustryJob> jobs,long? captured=null)
     {
         var panel=new DockPanel{Margin=new Thickness(16)};
+        bool personal=captured.HasValue;
+        if(personal && jobs.Any(j=>j.Scope!="char:"+pilot.Id))throw new System.IO.InvalidDataException("个人任务归属不一致。");
         var pick=new ComboBox{ItemsSource=new[]{"个人任务","当前军团 · 本人安装"},SelectedIndex=0,Width=220};
+        if(personal)pick.Visibility=Visibility.Collapsed;
         var summary=new TextBlock{Margin=new Thickness(10),TextWrapping=TextWrapping.Wrap};
         var bar=new WrapPanel();
         bar.Children.Add(pick);
@@ -165,9 +171,10 @@ public partial class Shell
         var grid=new DataGrid{IsReadOnly=true,AutoGenerateColumns=false,HeadersVisibility=DataGridHeadersVisibility.Column,
             Background=Table.Background,Foreground=Table.Foreground,RowBackground=Table.RowBackground,
             AlternatingRowBackground=Table.AlternatingRowBackground};
-        foreach(var (title,key,width) in new[]{("蓝图","Blueprint",220),("活动","Activity",105),("状态","Status",100),
-            ("流程","Runs",70),("结束时间（原值）","End",185),("所属","Scope",145),("安装者 ID","Installer",125),("任务 ID","Id",125)})
+        foreach(var (title,key,width) in new[]{("蓝图","Blueprint",220),("活动","Activity",105),("状态",personal?"State":"Status",100),
+            ("流程","Runs",70),(personal?"结束时间（本地）":"结束时间（原值）","End",185),("所属","Scope",145),("安装者 ID","Installer",125),("任务 ID","Id",125)})
             grid.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(key){TargetNullValue="—"},Width=width});
+        if(personal)grid.Columns.Add(new DataGridTextColumn{Header="蓝图实例 ID",Binding=new Binding("BlueprintId"),Width=150});
         panel.Children.Add(grid);
         void Apply()
         {
@@ -175,6 +182,9 @@ public partial class Shell
                 j.Scope.StartsWith("corp:",StringComparison.Ordinal) && j.Installer==pilot.Id).ToList();
             grid.ItemsSource=rows;
             summary.Text=$"{rows.Count} 条 · 未交付 {rows.Count(j=>j.Status is "active" or "paused" or "ready")} 条 · 本地只读快照";
+            if(captured is long stamp)
+                summary.Text+=$" · {DateTimeOffset.FromUnixTimeSeconds(stamp).LocalDateTime:g}"+
+                    (JobRow.Stale(stamp,DateTimeOffset.UtcNow.ToUnixTimeSeconds())?" · 已过期，仅供参考":"");
         }
         pick.SelectionChanged+=(_,_)=>Apply();
         Apply();
