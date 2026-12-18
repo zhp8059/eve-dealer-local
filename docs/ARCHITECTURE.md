@@ -1,14 +1,70 @@
 # 运行架构与数据边界
 
-.NET 10 WPF 主窗口 Shell 管理页面状态、路线与取消令牌。耗时读取和计算放在后台，提交 UI 前核对选择和取消状态。更改路线、价格或模式时废弃旧结果。
+以下记录 `0.9.65` 的实现。计划中的在线私人数据同步见[开发计划](ROADMAP.md)。文件名均相对 `native/`。
 
-| 输入与接口 | 数据流与约束 |
-|---|---|
-| Sync.Import | JSONL ZIP → 临时 SQLite → 回读目录 → 备份旧库 → 替换 sde.db。catalog 存构建号与目录，types、activity_materials、activity_skills、solar_systems、gates 支持离线计算 |
-| Sync.Station / Save | ESI 分页 → 按订单 ID 合并 → 事务更新 stations.db。hub_orders 主键为 region、order_id，hub_sync 按 region 记 stamp、pages、orders |
-| Sync.SaveHistory / CachedHistory | market_history 按 region_id、type_id、date 查询。history_sync 按 region、type_id 存 fetched、expires，单位为 Unix 秒。成交日按 UTC，查询与写入按商品隔离 |
-| Data.Scan | 双站快照与 Limits → Snapshot。Trade.Match 逐档成交，ListingPlan.Estimate 按成交历史及份额估算，Trade.Load 按剩余资金和货舱重新报价 |
-| PublicPrices.Read / Save | prices.json 保存全服均价及刷新时间。缺价保持未知，不当作零成本。Materials 与生产链共用价源 |
-| Backup.Inspect / Copy | 检查完整性与库类型。目标为空时做临时恢复演练，指定文件时拒绝覆盖。旧库可能含私密信息 |
+## 1. 启动和界面状态
 
-独立数据位于 EXE 旁的 data/csharp。用户选择的旧库与行情库分离。角色按角色 ID 隔离，军团汇总按军团 ID 去重。新增表采用增量方式，旧表缺失时给出兼容提示。
+`Shell.Main` 注册系统 SQLite 提供程序并创建 WPF Application。`--self-test` 进入 `Checks.Run`。正常启动依次调用 `LoadData(null)`、`StartSync`。主窗口由 `Shell.xaml` 与分布在各业务文件的 `partial class Shell` 共同实现。
+
+1. 从内嵌目录取得物品和图标。初始路线为吉他 → 艾玛。
+2. 读取 `route.txt` 中的两站与启动同步开关。两站必须已知且不同。已有 `sde.db` 时读取目录，没有该库时可读取旧 `types.gz`。
+3. 有本地 `stations.db` 则选作公开行情来源。启动同步默认开启，依次检查 SDE、全服均价和路线两端的订单。
+4. 公开行情路径 `path` 和本次选择的只读业务库 `legacyFile` 分开保存。公开行情切换不清除旧业务库选择。手工导入 SDE 成功会清除该选择，之后可重新打开旧库。
+
+**异步结果提交**
+
+查询开始时保存路线、角色和数据源。后台读取和计算完成后，在 UI 线程更新前检查取消状态、窗口可见性和选择是否仍然一致。切换路线、估算模式或交易参数时 `InvalidateDeals` 清空旧结果。仅改变搜索和排行不应重新装货。
+
+## 2. 数据文件与所有权
+
+`Sync.Root` 为 `AppContext.BaseDirectory/data/csharp`，随实际 EXE 的位置改变。程序需有目录写入权限。复制测试 EXE 到新目录可隔离它的本地数据，外部选入的文件仍需单独保护。
+
+| 数据 | 生产者与消费者 | 保留及约束 |
+|---|---|---|
+| `sde.db`、`sde.db.backups/` | `Sync.Import` 写入，目录、配方、技能和星门读取 | 临时库通过校验后替换。已有非空库先备份，自动副本正常轮换时保留最近七份 |
+| `stations.db` | `Sync.Station`、`Sync.SaveHistory` 写入，`Data.Scan`、`Depth.Read`、估价和成交窗口读取 | 站点订单快照与按商品的星域历史共库，更新单位不同 |
+| `prices.json` | `Sync.UpdatePrices` 和 `PublicPrices` | 全服均价及刷新时间。缺价保持未知，不能代替站点盘口 |
+| `personal.db` | `PersonalAssets.Parse / Save / Read / Rows` | `personal_assets(pilot, stamp, payload)` 以角色 ID 为主键，每个角色只存最新一份。未加密 |
+| `route.txt`、`routes.json` | 主窗口、`Operations.cs` | 前者记录上次贸易路线，后者记录用户保存的星门路线与避让项 |
+| `blueprints.json` | `ManualLibrary` | 手工蓝图档案。与同步的实物蓝图分开 |
+| `types.gz` | `Data.ReadCatalog` | 旧目录回退。随包提供的 `Catalog.json.gz` 和 `icons.pack` 则是编译资源 |
+| 用户选入的 `industry.db` | `Data.Open`、`Holding.Read`、`Character.Read`、`Finance.Read` 等 | 只读，可能含私人数据。不得当作测试样本、迁移写入目标或发布资源 |
+
+`Backup.Inspect` 当前识别旧业务库、独立 SDE 库和公开行情库。`personal.db`、手工档案和路线文件不在该窗口的自动保护范围内。备份前关闭程序，将这些文件单独保存在私人目录。参见[回退流程](RELEASE.md)。
+
+## 3. 三条核心数据流
+
+### SDE 导入
+
+`Sync.UpdateTypes` 检查在线版本，手工导入则从 ZIP 直接进入 `Sync.Import`。读取 `_sde.jsonl` 版本 → 解析物品与分组 → 在同目录随机临时库中写入表与压缩目录 → 检查 SQLite 完整性、类型、物品表行数和目录逐项回读 → 备份并回读原库 → 替换目标。
+
+取消或受控异常应保留原库。进程异常退出时先保留故障现场，核对原库与自动备份，再在副本上做恢复演练。历史失败发生在解析、写入及备份回读多个位置，不能把调用栈中的某一个组件直接认定为根因。
+
+### 行情、历史与交易
+
+- `Sync.Station` 读取星域订单页，按贸易中心所在站筛选并按订单 ID 合并。`hub_orders` 按星域与订单标识，`hub_sync` 保存采集时间、页数和条数。仅完整站点快照按站提交，较旧的响应不能覆盖较新快照。
+- `Shell.FillHistory` 支持单商品五星域或选中商品单星域。按星域和类型复用有效缓存，逐项完成并保存。`market_history` 使用 UTC 成交日，`history_sync` 保存采集和到期时间。批量取消保留已完成项。
+- `Data.Scan` 在同一读事务核对两站及订单数。任一时间非正或在未来则拒绝。最早快照超过 900 秒时仅可按历史回放查看。装货还要求两站时间差不超过 300 秒，并在返回前复核时效。
+- 即时成交使用起点卖单和终点买单。挂单估算改用终点最低卖价和近 30 天星域成交量。正常模式过滤过期历史，回放仍拒绝未来时间。旧库没有 `history_sync` 时显示时效未核验。
+- 独立机会每行都可使用全部预算。三种传统装货策略由 `Trade.Load` 依排序重新报价。`Trade.Marginal` 比较下一批新增净利润与新增体积之比。两类装货都不能超出整单资金与货舱，收益筛选在重报价时仍生效。
+
+### 身份、个人资产与旧库
+
+`Login.Authorize` 通过系统浏览器和本机回调发起 PKCE。`Login.Verify` 核验签名、签发方、受众、时效和角色标识。当前仅在内存中保存身份及权限快照。角色切换清空待申请项，移除记录仅影响本次运行。
+
+独立个人资产使用[使用说明](../native/README.md)中的完整 JSON。导入入口先校验正数 ID、数量和采集时间，拒绝重复实例，再解析容器链并要求用户确认。SQL 仅允许更新同角色且时间更晚的快照。空数组会替换为零条。导入文件不证明角色身份，也无法自动证明分页完整。
+
+旧库查询同时保留所属方和实例 ID。`char:1`、`char:11`、`corp:1` 不得混用。蓝图占用按所属方和实例匹配。工业任务的个人视图按所属角色筛选，军团视图同时要求快照军团和安装者匹配。只读筛选不承担在线授权功能。
+
+## 4. 计算与单位
+
+| 项目 | 实现约定 | 回归关注点 |
+|---|---|---|
+| 即时单件投入 | 卖单单价 × (1 + 滑点比例) + 单件体积 × 每立方米运费 | 报价由低到高，最低起订量不足时不能虚构成交 |
+| 即时单件净利 | 买单单价 × (1 − 滑点比例) × (1 − 销售税比例) − 单件投入 | 买价从高到低，整笔买单达不到最低量时回退 |
+| 回报率与体积收益 | 净利 ÷ 投入，净利 ÷ 总体积 | 金额用 ISK，体积用 m³。输入 5 表示 5%，排行同值按物品 ID 升序 |
+| 挂单数量上限 | 向下取整（30 日星域成交量 × 计划天数 × 份额百分数 ÷ 3000） | 30 日量至少 30，计中介费。无有效均价不估算，不承诺售出 |
+| 订单深度 | 累计金额为各档单价与数量乘积之和，加权均价为累计金额 ÷ 累计量 | 仅展示挂单深度，不替代含税费、起订量的成交模拟 |
+| 生产链 | `Materials`、`ProductionChain.cs`、`Schedule.cs` 协作计算采购、依赖和排程 | 缺价、取整、库存与计划产出抵扣、工单费用和 BPC 流程各有独立边界 |
+
+维护时先查[模块对照](MIGRATION.md)确定现状，再查[测试规程](TESTING.md)确认需要复跑的场景。

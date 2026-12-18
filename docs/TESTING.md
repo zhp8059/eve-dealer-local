@@ -1,29 +1,120 @@
-# 验收规程
+# 验收规程与历史结果
 
-## 隔离自检
+**0.9.65 仍为内部预览。** 归档 EXE 最近一轮通过 10/10，历史版本的访问冲突与读写异常尚未在独立 Windows 环境完成复核。新测结果单独列出，保留失败轮次、退出码和复现条件。
 
-使用非生产数据库副本和只读公开行情样本。在 work/repo 下运行，输出目录不可包含用户数据。每次新建目录并复制待发 EXE。先确认 SDE 路径。
+## 1. 准备隔离环境
+
+按[开发指南](DEVELOPMENT.md)生成 `$exe`，或显式指定已有待测 EXE 的绝对路径。每次在新目录复制一份 EXE。使用隔离的 Windows 桌面会话，输出及临时目录不得包含生产库。WPF 自检会创建窗口并分发事件。
+
+| 命令位置 | 内容 | 触发的检查 |
+|---|---|---|
+| `--self-test` | 单独运行 | 模拟身份、独立个人资产、离线目录和基础计算 |
+| 第 1 个路径 | `live-market.db` | 只读行情样本和贸易窗口。此样本还需包含工艺、路线等测试数据 |
+| 第 2 个路径 | `sde-latest-jsonl.zip` | 静态数据导入、备份、回读、取消及模拟旧库 |
+| 第 3 个路径 | `public-prices093.json` | 全服均价与估价 |
+| 第 4 个路径 | `history095.json` | 历史成交解析 |
+| 外部对照 | `oldtrade.json` | 由 PowerShell 对比，不能作为第 5 个路径传给应用 |
+
+参数按顺序传递，后续路径不能跳过前面的槽位。原始样本、真实数据库和运行日志都不在源码包内。没有固定样本时只能报告基础检查，不能据此声称完成 47 条回归。
+
+## 2. 可复现的自检
+
+以下示例使用 PowerShell 7。先定义一次启动函数，再按需要运行基础或完整检查。每次会生成独立目录，进程失败时先保留现场。运行中不要改动输入。
 
 ```powershell
-$d=New-Item -ItemType Directory -Path ("../check-"+[guid]::NewGuid())
-Copy-Item ../../outputs/csharp-0.9.53/EVE-Dealer.exe $d
-$sde="$HOME/Desktop/eve-industry-desktop-windows/data/sde/sde-latest-jsonl.zip"
-$argsList="--self-test ../live-market.db `"$sde`" ../public-prices093.json ../history095.json"
-$p=Start-Process "$d/EVE-Dealer.exe" -WindowStyle Hidden -WorkingDirectory $PWD -ArgumentList $argsList -RedirectStandardOutput "$d/result.log" -RedirectStandardError "$d/error.log" -PassThru -Wait
-$p.ExitCode
-Get-Content "$d/result.log" -Tail 1
+$ErrorActionPreference = 'Stop'
+function Invoke-DealerCheck([string]$ExePath, [string[]]$Samples = @()) {
+    $folder = New-Item -ItemType Directory -Path ("../check-" + [guid]::NewGuid())
+    $binary = Join-Path $folder.FullName 'EVE-Dealer.exe'
+    Copy-Item -LiteralPath $ExePath -Destination $binary
+    $stdout = Join-Path $folder.FullName 'result.log'
+    $stderr = Join-Path $folder.FullName 'error.log'
+    $arguments = @('--self-test')
+    foreach ($sample in $Samples) {
+        $arguments += '"' + (Resolve-Path -LiteralPath $sample).Path + '"'
+    }
+    $process = Start-Process -FilePath $binary -WindowStyle Hidden -WorkingDirectory $folder.FullName `
+        -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+    $lines = @(Get-Content -LiteralPath $stdout -Encoding UTF8)
+    Write-Host "目录 $folder  退出码 $($process.ExitCode)"
+    if ($process.ExitCode -ne 0 -or $lines.Count -eq 0 -or $lines[-1] -cne 'PASS') {
+        throw "自检未通过，请检查 $stdout 和 $stderr"
+    }
+    $lines
+}
 ```
 
-退出码 0 且日志末行为 PASS 才算一次通过。按物品 ID 比较日志四列数字行和本地 oldtrade.json。必须正好 47 条，ID 全匹配、数量一致，投入及净利润各自绝对差小于 0.005 ISK。样本与日志不随包分发。
+**基础检查**可执行 `Invoke-DealerCheck -ExePath $exe | Select-Object -Last 1`。应用的阶段标记也会写到标准错误，不能仅凭该文件非空判失败。
 
-## 测试矩阵
+**完整对照**使用以下脚本。本机从仓库根目录运行时，公开样本在上一级，SDE 在旧版公开数据目录。其他环境先改前两行，路径可以包含空格。所有样本都必须是非生产副本。
 
-- 真实 SDE 54,142 项。校验版本、损坏、取消、回读、备份轮换及恢复隔离。全服均价 14,312 项，历史成交 410 行，数字仅对应当前样本。
-- 贸易检查双站快照、最低成交量、挂单费用、过期回放、未来时间拒绝、批量取消及缓存隔离。工业检查缺价、材料取整、BPC 剩余流程和依赖冲突。
-- 窗口测试 680×460 与 1240×780，检查排序、滚动及快速切换。性能记录机器、数据集、冷热启动、500 次切换和 5,000 行库存的 P95，目标选择 ≤15 ms、搜索 ≤30 ms、翻页 ≤40 ms。
-- 正式版增加无 Python 和 SDK 的干净 Windows x64、125% 至 200% 缩放、断网与限流、换角、八小时内存和线程趋势。任何崩溃单独记录，禁止用成功重试覆盖失败。
+```powershell
+$sampleRoot = (Resolve-Path ..).Path
+$sde = Join-Path $HOME 'Desktop/eve-industry-desktop-windows/data/sde/sde-latest-jsonl.zip'
+$samples = @("$sampleRoot/live-market.db", $sde, "$sampleRoot/public-prices093.json", "$sampleRoot/history095.json")
+$baseline = Join-Path $sampleRoot 'oldtrade.json'
+$inputs = @($exe, $baseline) + $samples
+$before = Get-FileHash -LiteralPath $inputs -Algorithm SHA256
+$expected = Get-Content -LiteralPath $baseline -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
+if ($expected.Count -ne 47) { throw '基线文件不匹配' }
+$lines = @(Invoke-DealerCheck -ExePath $exe -Samples $samples)
+$actual = @($lines -cmatch '^\d+,\d+,-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?$')
+if ($actual.Count -ne 47) { throw "交易行数错误 $($actual.Count)" }
+$seen = @{}
+foreach ($line in $actual) {
+    $id, $qty, $cost, $net = $line.Split(',')
+    if ($seen.ContainsKey($id) -or !$expected.ContainsKey($id)) { throw "重复或未知 ID $id" }
+    $seen[$id] = $true
+    $ref = $expected[$id]
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    if ($ref.Count -ne 3 -or [long]$qty -ne [long]$ref[0] -or
+        [Math]::Abs([decimal]::Parse($cost,$culture) - [decimal]$ref[1]) -ge 0.005d -or
+        [Math]::Abs([decimal]::Parse($net,$culture) - [decimal]$ref[2]) -ge 0.005d) {
+        throw "交易结果偏差，物品 ID $id"
+    }
+}
+$after = Get-FileHash -LiteralPath $inputs -Algorithm SHA256
+if (Compare-Object $before $after -Property Path,Hash) { throw '测试期间输入发生变化' }
+"PASS 47/47  EXE SHA256 $($before[0].Hash)"
+```
 
-## 0.9.53 阻断项
+四列依次是物品 ID、数量、投入、净利润。ID 集合和数量必须完全相同，两个金额各自的绝对误差必须小于 0.005 ISK。保留数组包装 `@(...)`，避免单行输出让 `-match` 返回布尔值。阶段日志与样本摘要保存在仓库外，报告只写脱敏结果。
+
+## 3. 验收矩阵
+
+| 检查面 | 必测情形及判定 |
+|---|---|
+| 目录与 SDE | 现有样本含 54,142 项物品、14,312 项均价、410 条成交。新样本先建独立基线。覆盖损坏包、取消、回读、七份备份轮换与恢复到新文件 |
+| 贸易 | 双站完整性、单边报价、最低成交量、费用、未来时间拒绝、过期回放、缓存隔离、批量取消续跑、四种装货策略和排行还原 |
+| 工业 | 缺价不当零、材料取整、BPC 剩余流程、依赖和槽位、库存只抵扣一次 |
+| 角色与资产 | 同实例 ID 跨角色与军团隔离、权限不足、身份切换、重复实例、旧快照、空快照和容器循环。在线分页功能按路线图另行验收 |
+| 窗口 | 680×460 和 1240×780，检查滚动、排序、快速切换。实际设备验证 125% 至 200% 缩放 |
+| 性能 | 记录机器、数据集、冷热启动、500 次切换及 5,000 行库存。P95 目标为选择 ≤15 ms、搜索 ≤30 ms、翻页 ≤40 ms |
+| 正式版 | 干净 Windows x64，无 Python、SDK 和旧库，验证断网、限流、换角、升级回退，以及八小时内存和线程趋势 |
+
+## 4. 稳定性判定
+
+按同一 EXE、同一组输入、默认调度连续运行 10 次。每次建新目录，单列退出码、末阶段、PASS 及 47 条比对结果。失败后继续诊断要保留原编号，不能用后续成功覆盖。临时设置处理器亲和性、分层编译或更换 SDK 的结果单独统计。
+
+若发生异常，先比较输入和二进制摘要，再按 JSONL 解析、SQLite 批写、目录解压回读、备份验证分段复现。用相同 EXE 在另一台 Windows 机器复核。一次 10/10 只证明这组条件下的结果。正式发布还要完成异常复盘和跨机验收。
+
+## 5. 开发文档复核 · 0.9.65 源码包
+
+这次复核检查开发者能否从归档源码复现流程，和下方归档 EXE 的十轮验收分开统计。
+
+| 操作 | 实测结果 |
+|---|---|
+| 归档核对 | 外层 9 个条目，8 项文件摘要与本地清单一致。源码包包含八份开发文档及编译资源 |
+| 独立目录复建 | 从原 `0.9.65` 源码 ZIP 解压，改用实际工具根目录和 `.nuget/packages` 缓存，SDK 10.0.405。Debug 构建 0 警告、0 错误，Release 发布成功 |
+| 新建 EXE | SHA256 `D46D5F3D92593F412C24ADF98B5FCAFFC08B14CF24A562B6C95C44499A190B09`，与归档 EXE 分开保存 |
+| 新建 EXE 自检 | 基础 1 次、完整 1 次，均退出 0 且末行 PASS，完整检查按 ID 对照 47/47 通过，输入摘要未变 |
+| 临时打包演练 | 使用独立目标目录和模拟报告，解压核对两层归档、EXE、8 个摘要及提交中的源码。重复创建同一目标被拒绝 |
+
+未在第二台机器、无依赖缓存的环境或真实账号下执行。未替换原有应用包。
+
+## 6. 历史版本证据
+
+### 0.9.53 阻断项
 
 原配置 4 次中 1 次通过。另三次分别出现 SQLite 访问异常、types.jsonl 解析错误、typeMaterials.jsonl 参数越界。ZIP CRC 与两份 JSONL 独立逐行解析通过。环境变量禁用分层编译后 3 次通过。重建最终 EXE 后 3 次中 2 次通过，另一次退出码 -1073740791 且日志为空。两次成功运行均通过 47 条基线。根因未知。
 
