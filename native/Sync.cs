@@ -17,13 +17,18 @@ internal sealed partial class Sync(Action<string> report, CancellationToken stop
         [10000030]=60004588,[10000042]=60005686
     };
 
+    internal static void Identify(HttpRequestMessage request)
+    {
+        request.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.66 (+https://github.com/zhp8059/eve-dealer-local)");
+        if(request.RequestUri?.Host=="esi.evetech.net")request.Headers.Add("X-Compatibility-Date","2026-08-18");
+    }
+
     async Task<HttpResponseMessage> Get(string url)
     {
         for(int attempt=0;;attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Get,url);
-            req.Headers.UserAgent.ParseAdd("EVE-Dealer/0.9.65 (+https://github.com/zhp8059/eve-dealer-local)");
-            if(url.StartsWith("https://esi.")) req.Headers.Add("X-Compatibility-Date","2026-08-18");
+            Identify(req);
             var res = await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,stop);
             if(res.IsSuccessStatusCode) return res;
             using(res)

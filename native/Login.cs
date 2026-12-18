@@ -52,7 +52,16 @@ internal static class Login
             jwt.Claims.Where(c=>c.Type=="scp").Select(c=>c.Value).Distinct().ToArray());
     }
 
-    internal static async Task<LoginIdentity> Authorize(string client,string[] scopes,CancellationToken cancel)
+    internal static Task<LoginIdentity> Authorize(string client,string[] scopes,CancellationToken cancel) =>
+        Authorize(client,scopes,cancel,(identity,_)=>Task.FromResult(identity));
+
+    internal static Task<(PersonalAssets Data,DateTime Expiry)> FetchAssets(string client,long? expected,
+        Action<string> report,CancellationToken cancel) =>
+        Authorize(client,[PersonalAssets.Scope],cancel,async (identity,token)=>
+            (await PersonalAssets.Download(identity,token,expected,Http,report,cancel),identity.Expiry));
+
+    static async Task<T> Authorize<T>(string client,string[] scopes,CancellationToken cancel,
+        Func<LoginIdentity,string,Task<T>> use)
     {
         if(client.Length!=32 || !client.All(char.IsAsciiHexDigit)) throw new ArgumentException("请填写 32 位 Client ID");
         using var discovery=JsonDocument.Parse(await Http.GetStringAsync(
@@ -93,8 +102,10 @@ internal static class Login
         res.EnsureSuccessStatusCode();
         using var result=JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancel));
         var keys=new JsonWebKeySet(await Http.GetStringAsync(Url("jwks_uri"),cancel));
-        var identity=await Verify(result.RootElement.GetProperty("access_token").GetString()!,client,keys.GetSigningKeys());
-        return identity with {Requested=scopes.ToArray()};
+        var token=result.RootElement.GetProperty("access_token").GetString()!;
+        var identity=await Verify(token,client,keys.GetSigningKeys());
+        cancel.ThrowIfCancellationRequested();
+        return await use(identity with {Requested=scopes.ToArray()},token);
     }
 }
 
@@ -135,8 +146,8 @@ public partial class Shell
             button.Click+=(_,_)=>SelectScopes(scopes);
             presets.Children.Add(button);
         }
-        Preset("个人库存","esi-assets.read_assets.v1");
-        Preset("蓝图与资产","esi-assets.read_assets.v1","esi-characters.read_blueprints.v1");
+        Preset("个人库存",PersonalAssets.Scope);
+        Preset("蓝图与资产",PersonalAssets.Scope,"esi-characters.read_blueprints.v1");
         Preset("工业任务","esi-industry.read_character_jobs.v1");
         Preset("个人交易","esi-markets.read_character_orders.v1","esi-wallet.read_character_wallet.v1");
         Preset("清空");

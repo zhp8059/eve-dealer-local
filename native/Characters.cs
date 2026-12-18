@@ -26,7 +26,7 @@ internal record SkillDifference(int Id,string Name,string English,int? Left,int?
 internal record Character(long Id,string Name,string Corporation,long Assets,long Blueprints,string? Scopes)
 {
     internal static readonly (string Label,string Scope)[] Permissions=[
-        ("个人资产","esi-assets.read_assets.v1"),
+        ("个人资产",PersonalAssets.Scope),
         ("个人蓝图","esi-characters.read_blueprints.v1"),
         ("个人工业","esi-industry.read_character_jobs.v1"),
         ("个人技能","esi-skills.read_skills.v1"),

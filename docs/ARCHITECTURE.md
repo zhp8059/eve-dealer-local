@@ -1,6 +1,6 @@
 # 运行架构与数据边界
 
-以下记录 `0.9.65` 的实现。计划中的在线私人数据同步见[开发计划](ROADMAP.md)。文件名均相对 `native/`。
+以下记录 `0.9.66` 的实现。后续私人数据同步见[开发计划](ROADMAP.md)。文件名均相对 `native/`。
 
 ## 1. 启动和界面状态
 
@@ -24,7 +24,7 @@
 | `sde.db`、`sde.db.backups/` | `Sync.Import` 写入，目录、配方、技能和星门读取 | 临时库通过校验后替换。已有非空库先备份，自动副本正常轮换时保留最近七份 |
 | `stations.db` | `Sync.Station`、`Sync.SaveHistory` 写入，`Data.Scan`、`Depth.Read`、估价和成交窗口读取 | 站点订单快照与按商品的星域历史共库，更新单位不同 |
 | `prices.json` | `Sync.UpdatePrices` 和 `PublicPrices` | 全服均价及刷新时间。缺价保持未知，不能代替站点盘口 |
-| `personal.db` | `PersonalAssets.Parse / Save / Read / Rows` | `personal_assets(pilot, stamp, payload)` 以角色 ID 为主键，每个角色只存最新一份。未加密 |
+| `personal.db` | `PersonalAssets.Download / Parse / Save / Read / Rows` | `personal_assets(pilot, stamp, payload)` 以角色 ID 为主键，每个角色只存最新一份。未加密 |
 | `route.txt`、`routes.json` | 主窗口、`Operations.cs` | 前者记录上次贸易路线，后者记录用户保存的星门路线与避让项 |
 | `blueprints.json` | `ManualLibrary` | 手工蓝图档案。与同步的实物蓝图分开 |
 | `types.gz` | `Data.ReadCatalog` | 旧目录回退。随包提供的 `Catalog.json.gz` 和 `icons.pack` 则是编译资源 |
@@ -51,6 +51,12 @@
 ### 身份、个人资产与旧库
 
 `Login.Authorize` 通过系统浏览器和本机回调发起 PKCE。`Login.Verify` 核验签名、签发方、受众、时效和角色标识。当前仅在内存中保存身份及权限快照。角色切换清空待申请项，移除记录仅影响本次运行。
+
+在线入口 `Login.FetchAssets` 只请求个人资产权限。登录验证结束后将本次访问令牌交给 `PersonalAssets.Download`，仅随单次请求头发往固定的 ESI 主机，禁止自动重定向。身份记录、错误提示和存储对象均不含令牌。角色从已验证身份取得，已选角色须与其一致。切换角色或关闭窗口时取消下载。
+
+按 [ESI 接口定义](https://esi.evetech.net/meta/openapi.json?compatibility_date=2026-08-18) 调用 `GET /characters/{character_id}/assets?page=1`，再依 [X-Pages](https://developers.eveonline.com/docs/services/esi/pagination/x-pages/) 顺序获取余页。仅接受 HTTP 200 和明确的正页数。跨页校验页数及 Last-Modified，缺少修改时间时要求多页提供相同且未过期的 Expires。多页出现空页即放弃，单页空数组需二次确认。快照优先使用修改时间，缺失时取请求开始时间。此策略可能拒绝缓存头不全的响应，需用真实服务复核。
+
+在线与文件共用字段、实例、容器及确认流程。写入前及事务提交前检查取消和授权有效期。先写入，再按角色与时间回读，对照名称与资产行，失败时回滚。在线流程不维持长期会话。
 
 独立个人资产使用[使用说明](../native/README.md)中的完整 JSON。导入入口先校验正数 ID、数量和采集时间，拒绝重复实例，再解析容器链并要求用户确认。SQL 仅允许更新同角色且时间更晚的快照。空数组会替换为零条。导入文件不证明角色身份，也无法自动证明分页完整。
 

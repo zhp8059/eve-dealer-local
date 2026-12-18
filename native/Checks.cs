@@ -1,3 +1,5 @@
+using System.Net.Http;
+using System.IO;
 using Controls=System.Windows.Controls;
 using System.Diagnostics;
 using System.Globalization;
@@ -38,6 +40,106 @@ internal static class Checks
         try{Trade.Match(item,asks,bids,deep,0,0,new CancellationToken(true));}
         catch(OperationCanceledException){return;}
         throw new InvalidOperationException("depth cancellation");
+    }
+
+    sealed class AssetPages(Func<int,HttpResponseMessage> respond):HttpMessageHandler
+    {
+        int page;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(request.RequestUri?.AbsoluteUri!=$"https://esi.evetech.net/characters/1/assets?page={++page}" ||
+               request.Headers.Authorization?.ToString()!="Bearer simulated" ||
+               request.Headers.GetValues("X-Compatibility-Date").Single()!="2026-08-18")
+                throw new InvalidOperationException("asset request");
+            return Task.FromResult(respond(page));
+        }
+    }
+
+    static async Task CheckAssetSync(string db,LoginIdentity who)
+    {
+        var pilot=who with {Id=1,Name="A"};
+        var before=File.ReadAllBytes(db);
+        static HttpResponseMessage Page(int count,long id=11,long site=77,long qty=1)
+        {
+            var message=new HttpResponseMessage{Content=new StringContent(id==0?"[]":
+                $$"""[{"item_id":{{id}},"type_id":34,"quantity":{{qty}},"location_id":{{site}},"location_flag":"Cargo"}]""")};
+            message.Content.Headers.LastModified=DateTimeOffset.FromUnixTimeSeconds(200);
+            if(count>0)message.Headers.Add("X-Pages",count.ToString());
+            return message;
+        }
+        async Task<PersonalAssets> Fetch(Func<int,HttpResponseMessage> reply,LoginIdentity? identity=null,
+            CancellationToken stop=default)
+        {
+            using var client=new HttpClient(new AssetPages(reply));
+            return await PersonalAssets.Download(identity??pilot,"simulated",1,client,_=>{},stop);
+        }
+        async Task Reject(Func<int,HttpResponseMessage> reply,LoginIdentity? identity=null,CancellationToken stop=default)
+        {
+            try
+            {
+                var data=await Fetch(reply,identity,stop);
+                data.Save(db,stop);
+            }
+            catch(Exception ex) when(ex is InvalidDataException or OperationCanceledException or System.Text.Json.JsonException)
+            {
+                if(ex.Message.Contains("simulated") || !File.ReadAllBytes(db).SequenceEqual(before))
+                    throw new InvalidOperationException("failed asset sync changed data or exposed token");
+                return;
+            }
+            throw new InvalidOperationException("accepted partial assets");
+        }
+        await Reject(p=>p==1?Page(2):new(System.Net.HttpStatusCode.ServiceUnavailable));
+        await Reject(p=>Page(0));
+        await Reject(p=>Page(p==1?2:3,p));
+        await Reject(p=>Page(2));
+        await Reject(p=>Page(2,p==1?11:0));
+        await Reject(p=>Page(1,11,11));
+        await Reject(p=>Page(1,qty:0));
+        await Reject(p=>new(System.Net.HttpStatusCode.TooManyRequests){Headers={{"Retry-After","10"}}});
+        await Reject(p=>new(System.Net.HttpStatusCode.Unauthorized));
+        await Reject(p=>new(System.Net.HttpStatusCode.PartialContent));
+        await Reject(p=>{var page=Page(2,p);page.Content.Headers.LastModified=null;return page;});
+        await Reject(p=>new(System.Net.HttpStatusCode.Redirect));
+        await Reject(p=>new(){Content=new StringContent("[") ,Headers={{"X-Pages","1"}}});
+        await Reject(p=>{
+            var response=Page(2,p);
+            if(p==2)response.Content.Headers.LastModified=DateTimeOffset.FromUnixTimeSeconds(201);
+            return response;
+        });
+        HttpResponseMessage NoRequest(int p)=>throw new InvalidOperationException("unauthorized asset request");
+        await Reject(NoRequest,pilot with {Scopes=[]});
+        await Reject(NoRequest,pilot with {Id=2});
+        await Reject(NoRequest,pilot with {Expiry=DateTime.UtcNow.AddSeconds(-1)});
+        using var cancel=new CancellationTokenSource();
+        await Reject(p=>{cancel.Cancel();return Page(2);},stop:cancel.Token);
+        var single=await Fetch(_=>Page(1));
+        if(single.assets.Single().item_id!=11 || single.fetched_at!=200)throw new InvalidOperationException("single page time");
+        var empty=await Fetch(_=>Page(1,0));
+        if(empty.assets.Length!=0)throw new InvalidOperationException("explicit empty assets");
+        var complete=await Fetch(p=>p==1?Page(2):Page(2,12,11));
+        try{complete.Save(db,cancel.Token);throw new InvalidOperationException("late sync");}
+        catch(OperationCanceledException){}
+        try{complete.Save(db,expiry:DateTime.UtcNow.AddSeconds(-1));throw new InvalidOperationException("expired sync");}
+        catch(InvalidDataException){}
+        if(!File.ReadAllBytes(db).SequenceEqual(before))throw new InvalidOperationException("late sync changed db");
+        using(var fixture=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db};Pooling=False"))
+        {
+            fixture.Open();
+            using var command=fixture.CreateCommand();
+            command.CommandText="CREATE TRIGGER bad_stamp AFTER UPDATE OF payload ON personal_assets BEGIN UPDATE personal_assets SET stamp=999 WHERE pilot=1; END";
+            command.ExecuteNonQuery();
+            try{complete.Save(db);throw new InvalidOperationException("bad readback committed");}
+            catch(InvalidDataException){}
+            if(PersonalAssets.Read(db).Single(x=>x.character_id==1).fetched_at!=100)
+                throw new InvalidOperationException("failed asset rollback");
+            command.CommandText="DROP TRIGGER bad_stamp";
+            command.ExecuteNonQuery();
+        }
+        var saved=complete.Save(db);
+        if(saved.Count!=2 || saved[0].character_id!=1 || saved[0].assets.Length!=2 ||
+           saved[0].Rows([])[1].Site!=77 || saved[1].character_id!=2 || saved[1].assets.Single().quantity!=4)
+            throw new InvalidOperationException("asset sync isolation");
     }
 
     public static int Run(string[] args)
@@ -151,7 +253,9 @@ internal static class Checks
                         snapshotA with {assets=[snapshotA.assets[0],snapshotA.assets[0]]}));
                     try{PersonalAssets.Parse(repeated);}catch(System.IO.InvalidDataException){badAssets=true;}
                     Require(badAssets,"duplicate asset");
-                    (snapshotA with {fetched_at=102,assets=[]}).Save(assetDb);
+                    Stage("personal-asset-pages");
+                    await CheckAssetSync(assetDb,partialLogin);
+                    (snapshotA with {fetched_at=201,assets=[]}).Save(assetDb);
                     var replaced=PersonalAssets.Read(assetDb);
                     Require(replaced[0].assets.Length==0 && replaced[1].assets.Length==1,"replace one snapshot");
                 }
